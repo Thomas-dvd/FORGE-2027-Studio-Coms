@@ -195,6 +195,7 @@
       let currentNeonOpts = { targetLine: 'last', neonSide: 'right' };
       let currentSeed = '0099';
       let currentVariant = 'Main';
+      let currentIsFirstSlide = true;
       let currentBgNeonSeed = 4242;
 
       function renderSlideBg() {
@@ -213,21 +214,34 @@
         const yBottom = fh - (fw * 0.07 - baseSize * 0.057);
         const xCorner = fw * 0.08;
         const yTop = fw * 0.08;
+        const isFirstSlide = currentIsFirstSlide;
 
-        segBL.style.left = '0px';
-        segBL.style.top = `${yBottom - t / 2}px`;
-        segBL.style.width = `${xCorner + t / 2}px`;
-        segBL.style.height = `${t}px`;
+        if (isFirstSlide) {
+          segBL.style.display = 'block';
+          segV.style.display = 'block';
+          segBL.style.left = '0px';
+          segBL.style.top = `${yBottom - t / 2}px`;
+          segBL.style.width = `${xCorner + t / 2}px`;
+          segBL.style.height = `${t}px`;
 
-        segV.style.left = `${xCorner - t / 2}px`;
-        segV.style.top = `${yTop - t / 2}px`;
-        segV.style.width = `${t}px`;
-        segV.style.height = `${Math.max(0, yBottom - yTop) + t}px`;
+          segV.style.left = `${xCorner - t / 2}px`;
+          segV.style.top = `${yTop - t / 2}px`;
+          segV.style.width = `${t}px`;
+          segV.style.height = `${Math.max(0, yBottom - yTop) + t}px`;
 
-        segTR.style.left = `${xCorner - t / 2}px`;
-        segTR.style.top = `${yTop - t / 2}px`;
-        segTR.style.width = `${fw - xCorner + t / 2 + 2}px`;
-        segTR.style.height = `${t}px`;
+          segTR.style.left = `${xCorner - t / 2}px`;
+          segTR.style.top = `${yTop - t / 2}px`;
+          segTR.style.width = `${fw - xCorner + t / 2 + 2}px`;
+          segTR.style.height = `${t}px`;
+        } else {
+          // À partir de la slide 2 : ligne rouge uniquement en haut, bord à bord
+          segBL.style.display = 'none';
+          segV.style.display = 'none';
+          segTR.style.left = '0px';
+          segTR.style.top = `${yTop - t / 2}px`;
+          segTR.style.width = `${fw + 2}px`;
+          segTR.style.height = `${t}px`;
+        }
       }
 
       function parseSeed(seedStr) {
@@ -344,7 +358,10 @@
 
       return {
         update(state, renderScale) {
-          currentVariant = (state.activeSlide || 'main') === 'main' ? 'Main' : 'Secondary';
+          const activeId = state.activeSlide || 'main';
+          currentVariant = activeId === 'main' ? 'Main' : 'Secondary';
+          const slides = Array.isArray(state.slides) ? state.slides : [];
+          currentIsFirstSlide = slides.length > 0 && slides[0].id === activeId;
           if (currentVariant === 'Secondary') {
             mark.style.display = 'none';
             if (overlayLayer && overlayLayer.getContext) {
