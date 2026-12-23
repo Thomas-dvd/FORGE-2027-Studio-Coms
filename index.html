@@ -1,0 +1,969 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FORGE Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Archivo:wght@800&family=Cormorant+Garamond:ital,wght@0,400;1,400&family=Playfair+Display:ital,wght@1,900&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="section">
+        <div class="field">
+          <label for="template-select">Template</label>
+          <select id="template-select"></select>
+        </div>
+      </div>
+
+      <hr class="divider" />
+
+      <div id="dynamic-fields" class="section"></div>
+
+      <hr class="divider" />
+
+      <div id="global-bg-section" class="section">
+        <div class="field">
+          <label for="bg-select">Background</label>
+          <select id="bg-select">
+            <option value="image" selected>Upload image</option>
+            <option value="#0c0809">Dark (#0c0809)</option>
+            <option value="#ff2b06">FORGE Red (#ff2b06)</option>
+            <option value="transparent">Transparent</option>
+          </select>
+        </div>
+
+        <div id="bg-image-field" class="field">
+          <label for="bg-image-input">Background image</label>
+          <input id="bg-image-input" type="file" accept="image/*" class="file-input" />
+          <div id="bg-adjust-row" class="bg-adjust-col" style="display: none;">
+            <div class="zoom-row">
+              <label for="bg-zoom-range" class="zoom-label">Scale</label>
+              <input id="bg-zoom-range" type="range" min="0.4" max="2.5" step="0.01" value="1" />
+              <div class="zoom-num-wrap">
+                <input id="bg-zoom-num" type="number" min="40" max="250" step="1" value="100" class="zoom-num-input" />
+                <span class="zoom-unit">%</span>
+              </div>
+            </div>
+            <div class="zoom-actions">
+              <button id="bg-center-x-btn" type="button" class="btn-secondary btn-mini" title="Center horizontally">Center H</button>
+              <button id="bg-reset-btn" type="button" class="btn-secondary btn-mini">Reset</button>
+            </div>
+          </div>
+          <label id="bg-outline-field" class="checkbox-label" style="margin-top: 6px;">
+            <input id="bg-outline-checkbox" type="checkbox" checked />
+            <span>FORGE Red background + cream outline</span>
+          </label>
+        </div>
+      </div>
+
+      <hr id="global-bg-divider" class="divider" />
+
+      <div class="section">
+        <div class="field">
+          <label for="format-select">Format</label>
+          <select id="format-select">
+            <option value="IG-4x5" data-w="1080" data-h="1350">Instagram 4:5 (1080×1350)</option>
+            <option value="LinkedIn" data-w="1200" data-h="627">LinkedIn (1200×627)</option>
+            <option value="HD-16x9" data-w="1920" data-h="1080">16:9 HD (1920×1080)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="export-btn" type="button" class="btn-primary">Export PNG</button>
+        <p id="export-hint" class="export-hint">2× high-res export</p>
+      </div>
+    </aside>
+
+    <main id="workspace" class="workspace">
+      <div id="preview-frame" class="preview-frame">
+        <div id="bg-image-layer" class="bg-image-layer" aria-hidden="true"></div>
+        <canvas id="bg-overlay-layer" class="bg-overlay-layer" aria-hidden="true"></canvas>
+        <div id="template-root" style="width: 100%; display: flex; justify-content: flex-end; position: relative; z-index: 2;"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="./core/neon.js"></script>
+  <script src="./core/neon-bg.js"></script>
+  <script src="./core/exporter.js"></script>
+  <script src="./templates/individual.js"></script>
+  <script src="./templates/individual-beta.js"></script>
+  <script src="./templates/sponsors.js"></script>
+  <script src="./templates/background.js"></script>
+
+  <script>
+    (function () {
+      const templates = window.FORGE.templates || [];
+      const oneShotTemplates = window.FORGE.oneShotTemplates || [];
+      let showOneShots = false;
+      const templateSelect = document.getElementById('template-select');
+      const fieldsContainer = document.getElementById('dynamic-fields');
+      const formatSelect = document.getElementById('format-select');
+      const globalBgSection = document.getElementById('global-bg-section');
+      const globalBgDivider = document.getElementById('global-bg-divider');
+      const bgSelect = document.getElementById('bg-select');
+      const bgImageField = document.getElementById('bg-image-field');
+      const bgImageInput = document.getElementById('bg-image-input');
+      const bgAdjustRow = document.getElementById('bg-adjust-row');
+      const bgZoomRange = document.getElementById('bg-zoom-range');
+      const bgZoomNum = document.getElementById('bg-zoom-num');
+      const bgResetBtn = document.getElementById('bg-reset-btn');
+      const bgCenterXBtn = document.getElementById('bg-center-x-btn');
+      const bgOutlineField = document.getElementById('bg-outline-field');
+      const bgOutlineCheckbox = document.getElementById('bg-outline-checkbox');
+      const exportBtn = document.getElementById('export-btn');
+      const exportHint = document.getElementById('export-hint');
+      const workspace = document.getElementById('workspace');
+      const previewFrame = document.getElementById('preview-frame');
+      const bgImageLayer = document.getElementById('bg-image-layer');
+      const templateRoot = document.getElementById('template-root');
+
+      let activeTemplate = null;
+      let activeMount = null;
+      let state = {};
+      let fieldNodes = {};
+      let rawBgImageObj = null;
+      let rawBgImageUrl = null;
+      let outlinedBgImageObj = null;
+      let outlinedBgImageUrl = null;
+      let bgImageObj = null;
+      let bgImageUrl = null;
+      let bgZoom = 1;
+      let bgPanX = 0;
+      let bgPanY = 0;
+
+      function getFormat() {
+        const opt = formatSelect.selectedOptions[0];
+        return {
+          id: opt.value,
+          width: Number(opt.dataset.w),
+          height: Number(opt.dataset.h),
+        };
+      }
+
+      function sizePreviewFrame() {
+        const fmt = getFormat();
+        const pad = 64;
+        const availW = Math.max(240, workspace.clientWidth - pad);
+        const availH = Math.max(240, workspace.clientHeight - pad);
+        const scale = Math.min(availW / fmt.width, availH / fmt.height, 1);
+
+        previewFrame.style.width = `${Math.round(fmt.width * scale)}px`;
+        previewFrame.style.height = `${Math.round(fmt.height * scale)}px`;
+
+        const isCustomBgTemplate =
+          activeTemplate?.id === 'sponsors' ||
+          activeTemplate?.id === 'background' ||
+          (activeTemplate?.id === 'individual-legacy' && (state.activeSlide || 'main') !== 'main');
+        const allowRedOutline = activeTemplate?.id === 'individu';
+        globalBgSection.style.display = isCustomBgTemplate ? 'none' : 'flex';
+        globalBgDivider.style.display = isCustomBgTemplate ? 'none' : 'block';
+
+        const bg = isCustomBgTemplate ? '#0c0809' : bgSelect.value;
+        bgImageField.style.display = bg === 'image' ? 'flex' : 'none';
+        previewFrame.classList.remove('is-transparent', 'has-bg-image');
+        bgImageLayer.style.backgroundImage = '';
+
+        const useRedOutline =
+          bgOutlineCheckbox.checked && allowRedOutline && Boolean(bgImageObj);
+        bgOutlineField.style.display = allowRedOutline ? 'inline-flex' : 'none';
+
+        if (bg === 'transparent') {
+          previewFrame.classList.add('is-transparent');
+          previewFrame.style.backgroundColor = '';
+          bgAdjustRow.style.display = 'none';
+        } else if (bg === 'image') {
+          previewFrame.style.backgroundColor = useRedOutline ? '#ff2b06' : '#0c0809';
+          bgAdjustRow.style.display = bgImageObj ? 'flex' : 'none';
+          if (bgImageUrl && bgImageObj) {
+            previewFrame.classList.add('has-bg-image');
+            bgImageLayer.style.backgroundImage = `url("${bgImageUrl}")`;
+            const fw = previewFrame.clientWidth || 1;
+            const fh = previewFrame.clientHeight || 1;
+            const iw = bgImageObj.naturalWidth || 1;
+            const ih = bgImageObj.naturalHeight || 1;
+            const baseScale = Math.max(fw / iw, fh / ih);
+            const dw = iw * baseScale * bgZoom;
+            const dh = ih * baseScale * bgZoom;
+            const dx = (fw - dw) / 2 + bgPanX * fw;
+            const dy = (fh - dh) / 2 + bgPanY * fh;
+            bgImageLayer.style.backgroundSize = `${dw}px ${dh}px`;
+            bgImageLayer.style.backgroundPosition = `${dx}px ${dy}px`;
+          }
+        } else {
+          previewFrame.style.backgroundColor = bg;
+          bgAdjustRow.style.display = 'none';
+        }
+
+        exportHint.textContent = `PNG Export: ${fmt.width * 2}×${fmt.height * 2} px (2×)`;
+      }
+
+      function syncFieldVisibility() {
+        if (!activeTemplate) return;
+        for (const field of activeTemplate.fields) {
+          const wrapper = fieldNodes[field.key];
+          if (!wrapper) continue;
+          const visible = field.visibleWhen ? field.visibleWhen(state) : true;
+          wrapper.style.display = visible ? 'flex' : 'none';
+        }
+        const isCustomBgTemplate =
+          activeTemplate.id === 'sponsors' ||
+          activeTemplate.id === 'background' ||
+          (activeTemplate.id === 'individual-legacy' && (state.activeSlide || 'main') !== 'main');
+        globalBgSection.style.display = isCustomBgTemplate ? 'none' : 'flex';
+        globalBgDivider.style.display = isCustomBgTemplate ? 'none' : 'block';
+      }
+
+      function renderFields(tpl) {
+        fieldsContainer.innerHTML = '';
+        fieldNodes = {};
+
+        for (const field of tpl.fields) {
+          const wrap = document.createElement('div');
+          wrap.className = field.type === 'checkbox' ? 'field field-checkbox' : 'field';
+
+            if (field.type === 'action') {
+              const label = document.createElement('label');
+              label.textContent = field.label;
+              wrap.appendChild(label);
+
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'btn-secondary';
+              btn.style.flex = 'none';
+              btn.textContent = field.buttonLabel || 'Generate';
+              btn.addEventListener('click', () => {
+                state[field.key] = Math.floor(1 + Math.random() * 999999);
+                activeMount?.update(state);
+              });
+              wrap.appendChild(btn);
+              fieldsContainer.appendChild(wrap);
+              fieldNodes[field.key] = wrap;
+              continue;
+            }
+
+          if (field.type === 'image') {
+            const label = document.createElement('label');
+            label.htmlFor = `field-${field.key}`;
+            label.textContent = field.label;
+            wrap.appendChild(label);
+
+            const row = document.createElement('div');
+            row.className = 'seed-row';
+
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = 'image/*';
+            input.id = `field-${field.key}`;
+            input.className = 'file-input';
+            input.style.flex = '1';
+            input.style.minWidth = '0';
+
+            const clearBtn = document.createElement('button');
+            clearBtn.type = 'button';
+            clearBtn.className = 'btn-secondary btn-mini';
+            clearBtn.textContent = 'Clear';
+            clearBtn.style.display = state[field.key] ? 'inline-block' : 'none';
+
+            let adjustCol = null;
+            let zoomRange = null;
+            let zoomNum = null;
+
+            const syncAdjustVisibility = () => {
+              if (!adjustCol) return;
+              adjustCol.style.display = state[field.key] ? 'flex' : 'none';
+              if (state[field.key]) {
+                const z = state[field.key].zoom || 1;
+                zoomRange.value = String(z);
+                zoomNum.value = String(Math.round(z * 100));
+              }
+            };
+
+            input.addEventListener('change', () => {
+              const file = input.files && input.files[0];
+              if (!file) return;
+              if (state[field.key]?.url) URL.revokeObjectURL(state[field.key].url);
+              const url = URL.createObjectURL(file);
+              const img = new Image();
+              img.onload = () => {
+                state[field.key] = { img, url, zoom: 1, panX: 0, panY: 0 };
+                clearBtn.style.display = 'inline-block';
+                syncAdjustVisibility();
+                activeMount?.update(state);
+              };
+              img.src = url;
+            });
+
+            clearBtn.addEventListener('click', () => {
+              if (state[field.key]?.url) URL.revokeObjectURL(state[field.key].url);
+              state[field.key] = null;
+              input.value = '';
+              clearBtn.style.display = 'none';
+              syncAdjustVisibility();
+              activeMount?.update(state);
+            });
+
+            row.appendChild(input);
+            row.appendChild(clearBtn);
+            wrap.appendChild(row);
+
+            if (field.adjustable) {
+              adjustCol = document.createElement('div');
+              adjustCol.className = 'bg-adjust-col';
+              adjustCol.style.display = state[field.key] ? 'flex' : 'none';
+              adjustCol.innerHTML = `
+                <div class="zoom-row">
+                  <label class="zoom-label">Scale</label>
+                  <input type="range" min="0.4" max="2.5" step="0.01" value="1" />
+                  <div class="zoom-num-wrap">
+                    <input type="number" min="40" max="250" step="1" value="100" class="zoom-num-input" />
+                    <span class="zoom-unit">%</span>
+                  </div>
+                </div>
+                <div class="zoom-actions">
+                  <button type="button" class="btn-secondary btn-mini" data-act="cx">Center H</button>
+                  <button type="button" class="btn-secondary btn-mini" data-act="reset">Reset</button>
+                </div>
+              `;
+              zoomRange = adjustCol.querySelector('input[type="range"]');
+              zoomNum = adjustCol.querySelector('input[type="number"]');
+              const cxBtn = adjustCol.querySelector('[data-act="cx"]');
+              const resetBtn = adjustCol.querySelector('[data-act="reset"]');
+
+              zoomRange.addEventListener('input', () => {
+                if (!state[field.key]) return;
+                state[field.key].zoom = parseFloat(zoomRange.value) || 1;
+                zoomNum.value = String(Math.round(state[field.key].zoom * 100));
+                activeMount?.update(state);
+              });
+
+              zoomNum.addEventListener('input', () => {
+                if (!state[field.key]) return;
+                const pct = parseFloat(zoomNum.value);
+                if (!Number.isFinite(pct) || pct <= 0) return;
+                const clamped = Math.min(250, Math.max(40, pct));
+                state[field.key].zoom = clamped / 100;
+                zoomRange.value = String(state[field.key].zoom);
+                activeMount?.update(state);
+              });
+
+              cxBtn.addEventListener('click', () => {
+                if (!state[field.key]) return;
+                state[field.key].panX = 0;
+                activeMount?.update(state);
+              });
+
+              resetBtn.addEventListener('click', () => {
+                if (!state[field.key]) return;
+                state[field.key].zoom = 1;
+                state[field.key].panX = 0;
+                state[field.key].panY = 0;
+                syncAdjustVisibility();
+                activeMount?.update(state);
+              });
+
+              wrap.appendChild(adjustCol);
+            }
+
+            fieldsContainer.appendChild(wrap);
+            fieldNodes[field.key] = wrap;
+            continue;
+          }
+
+          if (field.type === 'slides') {
+            const containerEl = document.createElement('div');
+            containerEl.className = 'slides-stack';
+
+            const renderSlidesUI = () => {
+              containerEl.innerHTML = '';
+              if (!Array.isArray(state.slides)) state.slides = [];
+
+              const mainBtn = document.createElement('button');
+              mainBtn.type = 'button';
+              mainBtn.className = 'segmented-btn slide-btn';
+              mainBtn.textContent = 'Main';
+              mainBtn.classList.toggle('is-active', state.activeSlide === 'main');
+              mainBtn.addEventListener('click', () => {
+                state.activeSlide = 'main';
+                renderSlidesUI();
+                syncFieldVisibility();
+                activeMount?.update(state);
+              });
+              containerEl.appendChild(mainBtn);
+
+              state.slides.forEach((slide, idx) => {
+                const row = document.createElement('div');
+                row.className = 'slide-row';
+
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'segmented-btn slide-btn';
+                btn.textContent = `Slide ${idx + 1}`;
+                btn.classList.toggle('is-active', state.activeSlide === slide.id);
+                btn.addEventListener('click', () => {
+                  state.activeSlide = slide.id;
+                  renderSlidesUI();
+                  syncFieldVisibility();
+                  activeMount?.update(state);
+                });
+
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'slide-del-btn';
+                delBtn.title = `Delete Slide ${idx + 1}`;
+                delBtn.setAttribute('aria-label', `Delete Slide ${idx + 1}`);
+                delBtn.textContent = '×';
+                delBtn.addEventListener('click', (e) => {
+                  e.stopPropagation();
+                  if (!window.confirm(`Delete Slide ${idx + 1}?`)) return;
+                  state.slides.splice(idx, 1);
+                  if (state.activeSlide === slide.id) {
+                    state.activeSlide = 'main';
+                  }
+                  renderSlidesUI();
+                  syncFieldVisibility();
+                  activeMount?.update(state);
+                });
+
+                row.appendChild(btn);
+                row.appendChild(delBtn);
+                containerEl.appendChild(row);
+              });
+
+              const maxSlides = field.maxSlides || 10;
+              if (state.slides.length < maxSlides) {
+                const addBtn = document.createElement('button');
+                addBtn.type = 'button';
+                addBtn.className = 'btn-secondary slide-add-btn';
+                addBtn.textContent = field.addLabel || '+ Add slide';
+                addBtn.addEventListener('click', () => {
+                  const id = `slide-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+                  state.slides.push({ id });
+                  state.activeSlide = id;
+                  renderSlidesUI();
+                  syncFieldVisibility();
+                  activeMount?.update(state);
+                });
+                containerEl.appendChild(addBtn);
+              }
+            };
+
+            renderSlidesUI();
+            wrap.appendChild(containerEl);
+            fieldsContainer.appendChild(wrap);
+            fieldNodes[field.key] = wrap;
+            continue;
+          }
+
+          if (field.type === 'segmented') {
+            const group = document.createElement('div');
+            group.className = 'segmented-group';
+            const buttons = [];
+            const syncSeg = () => {
+              const cur = state[field.key];
+              for (const b of buttons) {
+                const active = b.dataset.value === cur;
+                b.classList.toggle('is-active', active);
+                b.setAttribute('aria-pressed', active ? 'true' : 'false');
+              }
+            };
+            for (const optVal of field.options) {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'segmented-btn';
+              btn.dataset.value = optVal;
+              btn.textContent = optVal;
+              btn.addEventListener('click', () => {
+                state[field.key] = optVal;
+                syncSeg();
+                syncFieldVisibility();
+                activeMount?.update(state);
+              });
+              buttons.push(btn);
+              group.appendChild(btn);
+            }
+            syncSeg();
+            wrap.appendChild(group);
+            fieldsContainer.appendChild(wrap);
+            fieldNodes[field.key] = wrap;
+            continue;
+          }
+
+          if (field.type === 'seed') {
+            const label = document.createElement('label');
+            label.htmlFor = `field-${field.key}`;
+            label.textContent = field.label;
+            wrap.appendChild(label);
+
+            const row = document.createElement('div');
+            row.className = 'seed-row';
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn-secondary';
+            btn.textContent = field.buttonLabel || 'Random';
+
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.id = `field-${field.key}`;
+            input.className = 'seed-input';
+            input.maxLength = 4;
+            input.inputMode = 'numeric';
+            input.placeholder = '0099';
+            input.value = state[field.key] ?? '0099';
+
+            btn.addEventListener('click', () => {
+              const rnd = String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+              state[field.key] = rnd;
+              input.value = rnd;
+              activeMount?.update(state);
+            });
+
+            input.addEventListener('input', () => {
+              const cleaned = input.value.replace(/\D/g, '').slice(0, 4);
+              if (input.value !== cleaned) input.value = cleaned;
+              state[field.key] = cleaned;
+              activeMount?.update(state);
+            });
+
+            row.appendChild(btn);
+            row.appendChild(input);
+            wrap.appendChild(row);
+            fieldsContainer.appendChild(wrap);
+            fieldNodes[field.key] = wrap;
+            continue;
+          }
+
+          if (field.type === 'quad') {
+            const label = document.createElement('label');
+            label.textContent = field.label;
+            wrap.appendChild(label);
+
+            const row = document.createElement('div');
+            row.className = 'quad-row';
+
+            const grid = document.createElement('div');
+            grid.className = 'quad-grid';
+
+            const caption = document.createElement('span');
+            caption.className = 'quad-caption';
+
+            const buttons = [];
+            const syncQuad = () => {
+              const cur = state[field.key];
+              for (const b of buttons) {
+                const active = b.dataset.value === cur;
+                b.classList.toggle('is-active', active);
+                b.setAttribute('aria-pressed', active ? 'true' : 'false');
+                if (active) caption.textContent = b.title;
+              }
+            };
+
+            for (const opt of field.options) {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'quad-cell';
+              btn.dataset.value = opt.value;
+              btn.title = opt.title;
+              btn.setAttribute('aria-label', opt.title);
+              btn.addEventListener('click', () => {
+                state[field.key] = opt.value;
+                syncQuad();
+                activeMount?.update(state);
+              });
+              buttons.push(btn);
+              grid.appendChild(btn);
+            }
+
+            syncQuad();
+            row.appendChild(grid);
+            row.appendChild(caption);
+            wrap.appendChild(row);
+            fieldsContainer.appendChild(wrap);
+            fieldNodes[field.key] = wrap;
+            continue;
+          }
+
+          if (field.type === 'checkbox') {
+            const label = document.createElement('label');
+            label.className = 'checkbox-label';
+            const input = document.createElement('input');
+            input.type = 'checkbox';
+            input.id = `field-${field.key}`;
+            input.checked = Boolean(state[field.key]);
+            input.addEventListener('change', () => {
+              state[field.key] = input.checked;
+              syncFieldVisibility();
+              activeMount?.update(state);
+            });
+            const span = document.createElement('span');
+            span.textContent = field.label;
+            label.appendChild(input);
+            label.appendChild(span);
+            wrap.appendChild(label);
+            fieldsContainer.appendChild(wrap);
+            fieldNodes[field.key] = wrap;
+            continue;
+          }
+
+          const label = document.createElement('label');
+          label.htmlFor = `field-${field.key}`;
+          label.textContent = field.label;
+          wrap.appendChild(label);
+
+          let input;
+          if (field.type === 'select') {
+            input = document.createElement('select');
+            for (const optVal of field.options) {
+              const opt = document.createElement('option');
+              opt.value = optVal;
+              opt.textContent = optVal;
+              input.appendChild(opt);
+            }
+            input.value = state[field.key] ?? field.options[0];
+            input.addEventListener('change', () => {
+              state[field.key] = input.value;
+              syncFieldVisibility();
+              activeMount?.update(state);
+            });
+          } else {
+            input = document.createElement('input');
+            input.type = 'text';
+            input.placeholder = field.placeholder || '';
+            input.value = state[field.key] ?? '';
+            input.addEventListener('input', () => {
+              state[field.key] = input.value;
+              activeMount?.update(state);
+            });
+          }
+
+          input.id = `field-${field.key}`;
+          wrap.appendChild(input);
+          fieldsContainer.appendChild(wrap);
+          fieldNodes[field.key] = wrap;
+        }
+
+        syncFieldVisibility();
+      }
+
+      function populateTemplateSelect(selectedId) {
+        templateSelect.innerHTML = '';
+        for (const tpl of templates) {
+          const opt = document.createElement('option');
+          opt.value = tpl.id;
+          opt.textContent = tpl.label;
+          templateSelect.appendChild(opt);
+        }
+        if (showOneShots) {
+          if (oneShotTemplates.length) {
+            const sep = document.createElement('option');
+            sep.disabled = true;
+            sep.textContent = '── One-shot ──';
+            templateSelect.appendChild(sep);
+            for (const tpl of oneShotTemplates) {
+              const opt = document.createElement('option');
+              opt.value = tpl.id;
+              opt.textContent = tpl.label;
+              templateSelect.appendChild(opt);
+            }
+          } else {
+            const emptyOpt = document.createElement('option');
+            emptyOpt.disabled = true;
+            emptyOpt.textContent = '(No one-shot templates)';
+            templateSelect.appendChild(emptyOpt);
+          }
+          const lessOpt = document.createElement('option');
+          lessOpt.value = '__hide_oneshot__';
+          lessOpt.textContent = 'Hide one-shot templates';
+          templateSelect.appendChild(lessOpt);
+        } else {
+          const moreOpt = document.createElement('option');
+          moreOpt.value = '__show_oneshot__';
+          moreOpt.textContent = 'Show more...';
+          templateSelect.appendChild(moreOpt);
+        }
+        if (selectedId) templateSelect.value = selectedId;
+      }
+
+      function selectTemplate(id) {
+        const all = showOneShots ? [...templates, ...oneShotTemplates] : templates;
+        const tpl = all.find((t) => t.id === id) || templates[0];
+        if (!tpl) return;
+
+        activeMount?.destroy();
+        activeTemplate = tpl;
+        state = tpl.defaultState();
+        renderFields(tpl);
+        sizePreviewFrame();
+        syncBgVariant();
+        activeMount = tpl.mount(templateRoot, previewFrame);
+        activeMount.update(state);
+      }
+
+      populateTemplateSelect(templates[0]?.id);
+
+      templateSelect.addEventListener('change', () => {
+        if (templateSelect.value === '__show_oneshot__') {
+          showOneShots = true;
+          const nextId = oneShotTemplates[0]?.id || activeTemplate?.id;
+          populateTemplateSelect(nextId);
+          if (oneShotTemplates[0]) selectTemplate(oneShotTemplates[0].id);
+          return;
+        }
+        if (templateSelect.value === '__hide_oneshot__') {
+          showOneShots = false;
+          const nextId = templates.some((t) => t.id === activeTemplate?.id)
+            ? activeTemplate.id
+            : templates[0]?.id;
+          populateTemplateSelect(nextId);
+          selectTemplate(nextId);
+          return;
+        }
+        selectTemplate(templateSelect.value);
+      });
+
+      formatSelect.addEventListener('change', () => {
+        sizePreviewFrame();
+        activeMount?.rerender();
+      });
+
+      bgSelect.addEventListener('change', () => {
+        sizePreviewFrame();
+      });
+
+      function buildOutlinedImage(img, callback) {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        const r = Math.max(8, Math.round(Math.min(w, h) * 0.018));
+
+        // 1. Masque blanc nettoyé (ignore les poils/bruits quasi transparents alpha < 90)
+        const sil = document.createElement('canvas');
+        sil.width = w;
+        sil.height = h;
+        const sctx = sil.getContext('2d');
+        sctx.drawImage(img, 0, 0, w, h);
+        const sData = sctx.getImageData(0, 0, w, h);
+        const sd = sData.data;
+        for (let i = 0; i < sd.length; i += 4) {
+          if (sd[i + 3] < 90) {
+            sd[i + 3] = 0;
+          } else {
+            sd[i] = 237;
+            sd[i + 1] = 236;
+            sd[i + 2] = 228;
+            sd[i + 3] = 255;
+          }
+        }
+        sctx.putImageData(sData, 0, 0);
+
+        // 2. Dilatation + lissage gaussien pour gommer toutes les dents
+        const out = document.createElement('canvas');
+        out.width = w;
+        out.height = h;
+        const octx = out.getContext('2d');
+        const smoothBlur = Math.max(4, Math.round(r * 0.45));
+        octx.filter = `blur(${smoothBlur}px)`;
+        const steps = 32;
+        for (let i = 0; i < steps; i++) {
+          const a = (i / steps) * Math.PI * 2;
+          octx.drawImage(sil, Math.cos(a) * r, Math.sin(a) * r);
+        }
+        octx.drawImage(sil, 0, 0);
+        octx.filter = 'none';
+
+        // 3. Seuillage serré pour un contour net, continu et parfaitement lisse
+        const outData = octx.getImageData(0, 0, w, h);
+        const od = outData.data;
+        for (let i = 0; i < od.length; i += 4) {
+          const a = od[i + 3];
+          if (a <= 95) {
+            od[i + 3] = 0;
+          } else {
+            od[i] = 237;
+            od[i + 1] = 236;
+            od[i + 2] = 228;
+            od[i + 3] = a >= 135 ? 255 : Math.round(((a - 95) / 40) * 255);
+          }
+        }
+        octx.putImageData(outData, 0, 0);
+
+        // 4. Image originale nette par-dessus
+        octx.drawImage(img, 0, 0, w, h);
+
+        out.toBlob((blob) => {
+          if (!blob) return;
+          const url = URL.createObjectURL(blob);
+          const resImg = new Image();
+          resImg.onload = () => callback(resImg, url);
+          resImg.src = url;
+        }, 'image/png');
+      }
+
+      function syncBgVariant() {
+        if (!rawBgImageObj) return;
+        if (bgOutlineCheckbox.checked && activeTemplate?.id === 'individu' && outlinedBgImageObj) {
+          bgImageObj = outlinedBgImageObj;
+          bgImageUrl = outlinedBgImageUrl;
+        } else {
+          bgImageObj = rawBgImageObj;
+          bgImageUrl = rawBgImageUrl;
+        }
+        sizePreviewFrame();
+      }
+
+      bgImageInput.addEventListener('change', () => {
+        const file = bgImageInput.files && bgImageInput.files[0];
+        if (!file) return;
+        outlinedBgImageObj = null;
+        if (outlinedBgImageUrl) {
+          URL.revokeObjectURL(outlinedBgImageUrl);
+          outlinedBgImageUrl = null;
+        }
+        if (rawBgImageUrl) URL.revokeObjectURL(rawBgImageUrl);
+        rawBgImageUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          rawBgImageObj = img;
+          syncBgVariant();
+          buildOutlinedImage(img, (outImg, outUrl) => {
+            if (rawBgImageObj !== img) {
+              URL.revokeObjectURL(outUrl);
+              return;
+            }
+            outlinedBgImageObj = outImg;
+            outlinedBgImageUrl = outUrl;
+            syncBgVariant();
+          });
+        };
+        img.src = rawBgImageUrl;
+      });
+
+      bgOutlineCheckbox.addEventListener('change', () => {
+        syncBgVariant();
+      });
+
+      bgZoomRange.addEventListener('input', () => {
+        bgZoom = parseFloat(bgZoomRange.value) || 1;
+        bgZoomNum.value = String(Math.round(bgZoom * 100));
+        sizePreviewFrame();
+      });
+
+      bgZoomNum.addEventListener('input', () => {
+        const pct = parseFloat(bgZoomNum.value);
+        if (!Number.isFinite(pct) || pct <= 0) return;
+        const clamped = Math.min(250, Math.max(40, pct));
+        bgZoom = clamped / 100;
+        bgZoomRange.value = String(bgZoom);
+        sizePreviewFrame();
+      });
+
+      bgCenterXBtn.addEventListener('click', () => {
+        bgPanX = 0;
+        sizePreviewFrame();
+      });
+
+      bgResetBtn.addEventListener('click', () => {
+        bgZoom = 1;
+        bgPanX = 0;
+        bgPanY = 0;
+        bgZoomRange.value = '1';
+        bgZoomNum.value = '100';
+        sizePreviewFrame();
+      });
+
+      let dragState = null;
+      previewFrame.addEventListener('pointerdown', (e) => {
+        if (bgSelect.value !== 'image' || !bgImageObj) return;
+        dragState = {
+          id: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          origPanX: bgPanX,
+          origPanY: bgPanY,
+        };
+        previewFrame.classList.add('is-dragging');
+        previewFrame.setPointerCapture(e.pointerId);
+      });
+
+      previewFrame.addEventListener('pointermove', (e) => {
+        if (!dragState || e.pointerId !== dragState.id) return;
+        const fw = previewFrame.clientWidth || 1;
+        const fh = previewFrame.clientHeight || 1;
+        bgPanX = dragState.origPanX + (e.clientX - dragState.startX) / fw;
+        bgPanY = dragState.origPanY + (e.clientY - dragState.startY) / fh;
+        sizePreviewFrame();
+      });
+
+      const endDrag = (e) => {
+        if (!dragState || e.pointerId !== dragState.id) return;
+        dragState = null;
+        previewFrame.classList.remove('is-dragging');
+      };
+      previewFrame.addEventListener('pointerup', endDrag);
+      previewFrame.addEventListener('pointercancel', endDrag);
+
+      exportBtn.addEventListener('click', async () => {
+        if (!activeTemplate || !activeMount) return;
+        exportBtn.disabled = true;
+        exportBtn.textContent = 'Exporting...';
+        try {
+          const fmt = getFormat();
+          const outW = fmt.width * 2;
+          const outH = fmt.height * 2;
+          const isCustomBgTemplate =
+            activeTemplate?.id === 'sponsors' || activeTemplate?.id === 'background';
+          const useRedOutline =
+            bgOutlineCheckbox.checked && activeTemplate?.id === 'individu' && Boolean(bgImageObj);
+          const exportBg = isCustomBgTemplate
+            ? '#0c0809'
+            : bgSelect.value === 'image'
+              ? useRedOutline
+                ? '#ff2b06'
+                : '#0c0809'
+              : bgSelect.value;
+          await window.FORGE.exportFrameToPng({
+            frameEl: previewFrame,
+            width: outW,
+            height: outH,
+            background: exportBg,
+            backgroundImage: !isCustomBgTemplate && bgSelect.value === 'image' ? bgImageObj : null,
+            bgTransform: { zoom: bgZoom, panX: bgPanX, panY: bgPanY },
+            filename: activeTemplate.getFilename(state, fmt.id),
+            onBeforeDraw: (scale) => activeMount.rerender(scale),
+          });
+        } finally {
+          activeMount.rerender();
+          exportBtn.disabled = false;
+          exportBtn.textContent = 'Export PNG';
+        }
+      });
+
+      const ro = new ResizeObserver(() => {
+        sizePreviewFrame();
+        activeMount?.rerender();
+      });
+
+      (async () => {
+        try {
+          await Promise.all([
+            document.fonts.load('800 40px Archivo', 'ALBUS DUMBLEDORE'),
+            document.fonts.load('italic 900 40px "Playfair Display"', 'Speaker'),
+            document.fonts.load('400 40px "Cormorant Garamond"', "Directeur d'école"),
+            document.fonts.ready,
+          ]);
+        } catch {}
+        selectTemplate(templates[0]?.id);
+        ro.observe(workspace);
+      })();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,227 @@
+// Exporteur PNG haute résolution (Canvas 2D + WebGL2 + éléments DOM).
+// Exposé sur window.FORGE.exportFrameToPng (compatible file:// sans serveur).
+(function () {
+  window.FORGE = window.FORGE || {};
+
+  async function exportFrameToPng({ frameEl, width, height, background, backgroundImage, bgTransform, filename, onBeforeDraw }) {
+    const out = document.createElement('canvas');
+    out.width = width;
+    out.height = height;
+    const ctx = out.getContext('2d');
+
+    if (background && background !== 'transparent') {
+      ctx.fillStyle = background;
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    if (backgroundImage && backgroundImage.naturalWidth && backgroundImage.naturalHeight) {
+      const iw = backgroundImage.naturalWidth;
+      const ih = backgroundImage.naturalHeight;
+      const zoom = bgTransform?.zoom || 1;
+      const panX = bgTransform?.panX || 0;
+      const panY = bgTransform?.panY || 0;
+      const scale = Math.max(width / iw, height / ih);
+      const dw = iw * scale * zoom;
+      const dh = ih * scale * zoom;
+      const dx = (width - dw) / 2 + panX * width;
+      const dy = (height - dh) / 2 + panY * height;
+      ctx.drawImage(backgroundImage, dx, dy, dw, dh);
+
+      // Fondu au noir (#0c0809) rapide sur les 4 bordures (6%), sauf si désactivé par le modèle
+      if (!frameEl._disableEdgeFade) {
+        const edge = 0.06;
+        const borders = [
+          [0, 0, 0, height * edge],
+          [0, height, 0, height * (1 - edge)],
+          [0, 0, width * edge, 0],
+          [width, 0, width * (1 - edge), 0],
+        ];
+        for (const [x0, y0, x1, y1] of borders) {
+          const g = ctx.createLinearGradient(x0, y0, x1, y1);
+          g.addColorStop(0, '#0c0809');
+          g.addColorStop(1, 'rgba(12, 8, 9, 0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, width, height);
+        }
+      }
+
+      // Calque Crème bannière (#EDECE4) flouté suivant la frontière du texte
+      const overlayCanvas = frameEl.querySelector('#bg-overlay-layer');
+      if (overlayCanvas && overlayCanvas.width && overlayCanvas.height) {
+        ctx.drawImage(overlayCanvas, 0, 0, width, height);
+      }
+    }
+
+    // Background spécifique du modèle (ex. Sponsors : néons générés ou image derrière calque noir 95%)
+    if (frameEl._templateBg) {
+      if (frameEl._templateBg.neonSeed && window.FORGE.renderNeonBackground) {
+        const bgCanvas = document.createElement('canvas');
+        bgCanvas.width = width;
+        bgCanvas.height = height;
+        await window.FORGE.renderNeonBackground(bgCanvas, frameEl._templateBg.neonSeed);
+        ctx.drawImage(bgCanvas, 0, 0, width, height);
+        if (frameEl._templateBg.overlay) {
+          ctx.fillStyle = frameEl._templateBg.overlay;
+          ctx.fillRect(0, 0, width, height);
+        }
+      } else if (frameEl._templateBg.img) {
+        const tImg = frameEl._templateBg.img;
+        const iw = tImg.naturalWidth || tImg.width;
+        const ih = tImg.naturalHeight || tImg.height;
+        if (iw && ih) {
+          const scale = Math.max(width / iw, height / ih);
+          const dw = iw * scale;
+          const dh = ih * scale;
+          ctx.drawImage(tImg, (width - dw) / 2, (height - dh) / 2, dw, dh);
+          ctx.fillStyle = frameEl._templateBg.overlay || 'rgba(12, 8, 9, 0.95)';
+          ctx.fillRect(0, 0, width, height);
+        }
+      }
+    }
+
+    const frameRect = frameEl.getBoundingClientRect();
+    const sx = width / frameRect.width;
+    const sy = height / frameRect.height;
+
+    if (onBeforeDraw) {
+      await onBeforeDraw(Math.max(2, sx));
+    }
+
+    // 1. Dessine les canvas WebGL2 (néons) uniquement (pas le calque de fond déjà dessiné)
+    for (const glCanvas of frameEl.querySelectorAll('#template-root canvas')) {
+      const r = glCanvas.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      ctx.drawImage(
+        glCanvas,
+        (r.left - frameRect.left) * sx,
+        (r.top - frameRect.top) * sy,
+        r.width * sx,
+        r.height * sy
+      );
+    }
+
+    // 1b. Dessine les images au premier plan (ex. Logo Sponsor)
+    for (const imgEl of frameEl.querySelectorAll('[data-export-img]')) {
+      const style = getComputedStyle(imgEl);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
+      if (!imgEl.complete || !imgEl.naturalWidth) continue;
+      const r = imgEl.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      ctx.drawImage(
+        imgEl,
+        (r.left - frameRect.left) * sx,
+        (r.top - frameRect.top) * sy,
+        r.width * sx,
+        r.height * sy
+      );
+    }
+
+    // 2. Dessine les rectangles vectoriels déclarés (ex. carré rouge, trait rouge)
+    for (const rectEl of frameEl.querySelectorAll('[data-export-rect]')) {
+      const style = getComputedStyle(rectEl);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
+      const r = rectEl.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      ctx.fillStyle = style.backgroundColor;
+      ctx.fillRect(
+        (r.left - frameRect.left) * sx,
+        (r.top - frameRect.top) * sy,
+        r.width * sx,
+        r.height * sy
+      );
+    }
+
+    // 2b. Dessine les cadres vectoriels déclarés (ex. box/parenthèses autour de Sponsor)
+    for (const boxEl of frameEl.querySelectorAll('[data-export-box]')) {
+      const style = getComputedStyle(boxEl);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
+      const r = boxEl.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+
+      const x = (r.left - frameRect.left) * sx;
+      const y = (r.top - frameRect.top) * sy;
+      const bwTop = parseFloat(style.borderTopWidth) || 0;
+      const bwBot = parseFloat(style.borderBottomWidth) || 0;
+      const bwLeft = parseFloat(style.borderLeftWidth) || 0;
+      const bwRight = parseFloat(style.borderRightWidth) || 0;
+      const w = r.width * sx;
+      const h = r.height * sy;
+
+      ctx.save();
+      if (bwTop > 0 && style.borderTopColor !== 'rgba(0, 0, 0, 0)' && style.borderTopColor !== 'transparent') {
+        ctx.fillStyle = style.borderTopColor;
+        ctx.fillRect(x, y, w, bwTop * sy);
+      }
+      if (bwBot > 0 && style.borderBottomColor !== 'rgba(0, 0, 0, 0)' && style.borderBottomColor !== 'transparent') {
+        ctx.fillStyle = style.borderBottomColor;
+        ctx.fillRect(x, y + h - bwBot * sy, w, bwBot * sy);
+      }
+      if (bwLeft > 0 && style.borderLeftColor !== 'rgba(0, 0, 0, 0)' && style.borderLeftColor !== 'transparent') {
+        ctx.fillStyle = style.borderLeftColor;
+        ctx.fillRect(x, y, bwLeft * sx, h);
+      }
+      if (bwRight > 0 && style.borderRightColor !== 'rgba(0, 0, 0, 0)' && style.borderRightColor !== 'transparent') {
+        ctx.fillStyle = style.borderRightColor;
+        ctx.fillRect(x + w - bwRight * sx, y, bwRight * sx, h);
+      }
+      ctx.restore();
+    }
+
+    // 3. Dessine les textes déclarés (ex. "Speaker", "Organizer", etc.)
+    for (const textEl of frameEl.querySelectorAll('[data-export-text]')) {
+      const text = textEl.textContent.trim();
+      if (!text) continue;
+      const style = getComputedStyle(textEl);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
+
+      const r = textEl.getBoundingClientRect();
+      const fontSize = parseFloat(style.fontSize) * sy;
+      ctx.save();
+      ctx.font = `${style.fontStyle} ${style.fontWeight} ${fontSize}px ${style.fontFamily}`;
+      if (style.letterSpacing && style.letterSpacing !== 'normal' && 'letterSpacing' in ctx) {
+        const ls = parseFloat(style.letterSpacing);
+        if (Number.isFinite(ls)) ctx.letterSpacing = `${ls * sx}px`;
+      }
+      ctx.fillStyle = style.color;
+      ctx.textBaseline = 'alphabetic';
+
+      // Mesure précise de la ligne de base alphabétique via une sonde inline-block de hauteur 0
+      const probe = document.createElement('i');
+      probe.style.display = 'inline-block';
+      probe.style.width = '0';
+      probe.style.height = '0';
+      probe.style.verticalAlign = 'baseline';
+      textEl.appendChild(probe);
+      const baselineY = (probe.getBoundingClientRect().bottom - frameRect.top) * sy;
+      probe.remove();
+
+      if (style.textAlign === 'center') {
+        ctx.textAlign = 'center';
+        const centerX = ((r.left + r.right) / 2 - frameRect.left) * sx;
+        ctx.fillText(text, centerX, baselineY);
+      } else {
+        ctx.textAlign = 'right';
+        const rightX = (r.right - frameRect.left) * sx;
+        ctx.fillText(text, rightX, baselineY);
+      }
+      ctx.restore();
+    }
+
+    return new Promise((resolve) => {
+      out.toBlob((blob) => {
+        if (!blob) return resolve();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        resolve();
+      }, 'image/png');
+    });
+  }
+
+  window.FORGE.exportFrameToPng = exportFrameToPng;
+})();

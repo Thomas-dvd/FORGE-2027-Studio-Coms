@@ -1,0 +1,309 @@
+// Générateur de fond néon WebGL2 FORGE multi-couches.
+// Calibré sur les distributions réelles de forge-film.bin (commit 4ff13f7 : 4 couches de profondeur,
+// SOFT_BOX_GLSL, accumulation RGBA16F, trame en damier 2.25 et rampe couleur exacte du Hero).
+(function () {
+  window.FORGE = window.FORGE || {};
+
+  const RAMP_B64 =
+    'AAAAAA8AAAIdAAAPKwAAHDkAAiU/BQcuSwUKNlMJDT1aDRFEZw0TTHAPFlJ2FBtYhBMcX40WIGaVGiNqoxglb6scKXK1Hix1wB8vdMcjM3PTIzVt2yY5aOYoPGLyKD9d/S1EWf8zSlX/OVFU/0FYU/9IYFb/UGdZ/1huWP9gdVf/aHxV/2+EU/93i07/f5JK/4aZRf+OoUH/lag+/5yvPP+ktjn/rL43/7PFMv+6zC7/wtQs/8nbKf/Q4yT/2Oof/9/yFv/p/A7///8H////AA==';
+
+  const ROD_VS = `#version 300 es
+layout(location=0) in vec4 a; layout(location=1) in vec3 b;
+uniform vec2 R; out vec4 r0; out vec3 r1;
+void main() {
+  vec2 p = mix(vec2(a.x - a.y - 3.5*a.z, a.w - 3.5*b.y), vec2(a.x + a.y + 3.5*a.z, b.x + 3.5*b.y), vec2(gl_VertexID & 1, gl_VertexID >> 1));
+  gl_Position = vec4(p / R * vec2(2., -2.) + vec2(-1., 1.), 0., 1.); r0 = a; r1 = b;
+}`;
+
+  const ROD_FS = `#version 300 es
+precision highp float;
+in vec4 r0; in vec3 r1; uniform vec2 R; out vec4 o;
+float erf_(float x) {
+  float t = 1. / (1. + .3275911 * abs(x));
+  return sign(x) * (1. - (((((1.061405429*t - 1.453152027)*t + 1.421413741)*t - .284496736)*t + .254829592)*t) * exp(-x*x));
+}
+float box(float c, float l, float h, float b) { float s = .70710678 / b; return .5 * (erf_((c - l)*s) - erf_((c - h)*s)); }
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, R.y - gl_FragCoord.y);
+  float c = box(p.x, r0.x - r0.y, r0.x + r0.y, r0.z) * box(p.y, r0.w, r1.x, r1.y);
+  o = vec4(r1.z * c / 1024., 0., 0., 0.);
+}`;
+
+  const SCR_VS = `#version 300 es
+void main() { gl_Position = vec4(vec2((gl_VertexID & 1)*4 - 1, (gl_VertexID & 2)*2 - 1), 0., 1.); }`;
+
+  const SCR_FS = `#version 300 es
+precision highp float;
+uniform sampler2D E, C; uniform vec2 R, T; out vec4 o;
+vec4 ramp(float e) { return texture(C, vec2((e / 15. + .5) / 52., .5)); }
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, R.y - gl_FragCoord.y);
+  vec4 t = texture(E, gl_FragCoord.xy / R);
+  float e = clamp(t.r * 1024., 0., 765.);
+  vec2 q = cos(3.14159265 / T.x * p);
+  vec3 c = ramp(clamp(e + ramp(e).a * 255. * T.y * q.x * q.y, 0., 765.)).rgb;
+  vec3 night = vec3(12./255., 8./255., 9./255.);
+  float vFade = smoothstep(1.0, 0.88, p.y / R.y);
+  vec3 col = mix(night, max(c, night), vFade);
+  o = vec4(col, 1.);
+}`;
+
+  function mulberry32(a) {
+    return function () {
+      let t = (a += 0x6d2b79f5);
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  let glCtx = null;
+
+  function ensureGL() {
+    if (glCtx) return glCtx;
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl2', {
+      antialias: false,
+      depth: false,
+      stencil: false,
+      preserveDrawingBuffer: true,
+    });
+    if (!gl) return null;
+    const hasFloat =
+      gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float');
+    if (!hasFloat) return null;
+
+    const makeProg = (vs, fs) => {
+      const p = gl.createProgram();
+      for (const [type, src] of [
+        [gl.VERTEX_SHADER, vs],
+        [gl.FRAGMENT_SHADER, fs],
+      ]) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        gl.attachShader(p, s);
+        gl.deleteShader(s);
+      }
+      gl.linkProgram(p);
+      return gl.getProgramParameter(p, gl.LINK_STATUS) ? p : null;
+    };
+
+    const pRod = makeProg(ROD_VS, ROD_FS);
+    const pScr = makeProg(SCR_VS, SCR_FS);
+    if (!pRod || !pScr) return null;
+
+    const makeTex = (unit, filter) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    };
+
+    const energyTex = makeTex(0, gl.LINEAR);
+    makeTex(1, gl.LINEAR);
+    const rampBytes = Uint8Array.from(atob(RAMP_B64), (ch) => ch.charCodeAt(0));
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 52, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, rampBytes);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+
+    gl.useProgram(pScr);
+    gl.uniform1i(gl.getUniformLocation(pScr, 'E'), 0);
+    gl.uniform1i(gl.getUniformLocation(pScr, 'C'), 1);
+
+    const fbo = gl.createFramebuffer();
+    const vao = gl.createVertexArray();
+    const buf = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 28, 0);
+    gl.vertexAttribDivisor(0, 1);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 16);
+    gl.vertexAttribDivisor(1, 1);
+
+    glCtx = { c, gl, pRod, pScr, energyTex, fbo, buf };
+    return glCtx;
+  }
+
+  function renderNeonBackground(targetCanvas, seed) {
+    const w = targetCanvas.width;
+    const h = targetCanvas.height;
+    if (!w || !h) return Promise.resolve();
+
+    const env = ensureGL();
+    if (!env) return Promise.resolve();
+
+    const { c, gl, pRod, pScr, energyTex, fbo, buf } = env;
+    c.width = w;
+    c.height = h;
+    // Pleine résolution jusqu'à 1400px pour garder les tubes fins parfaitement nets
+    const fboScale = Math.max(0.5, Math.min(1, 1400 / w));
+    const ew = Math.max(1, Math.round(w * fboScale));
+    const eh = Math.max(1, Math.round(h * fboScale));
+
+    // Facteur d'échelle par rapport à la géométrie source de forge-film.bin (2752 × 1060)
+    const sx = ew / 1600;
+    const sy = eh / 1060;
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, energyTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, ew, eh, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, energyTex, 0);
+
+    const rand = mulberry32(Number(seed) || 4242);
+    const rng = (a, b) => a + rand() * (b - a);
+    const bars = [];
+
+    // Ajoute un « peigne » de barres verticales régulièrement espacées et alignées en haut/bas
+    // (motif architectural exact du Hero de forgeparis.com)
+    const addComb = ({ x0, count, pitch, top, bot, hw, bx, by, energy, edgeFade }) => {
+      for (let j = 0; j < count; j++) {
+        const x = x0 + j * pitch;
+        if (x < -pitch * 2 || x > ew + pitch * 2) continue;
+        // Enveloppe douce sur les 2–3 barres aux extrémités du peigne
+        let env = 1;
+        if (edgeFade && count > 4) {
+          const dEdge = Math.min(j, count - 1 - j);
+          if (dEdge < 2) env = 0.35 + dEdge * 0.35;
+        }
+        // Légère variation d'intensité naturelle d'une barre à l'autre
+        const e = energy * env * rng(0.82, 1.15);
+        bars.push(x, hw, bx, top, bot, by, e);
+      }
+    };
+
+    // Pas horizontal et densité adaptés dynamiquement au format (jamais d'étirement entre 4:5, LinkedIn et 16:9)
+    const unit = Math.min(ew, eh);
+    const aspect = ew / eh;
+    const basePitch = unit * 0.026;
+
+    // 5 étages horizontaux de peignes couvrant toute la hauteur (de haut en bas)
+    const rows = [
+      { y: 0.03, h: 0.19 },
+      { y: 0.21, h: 0.20 },
+      { y: 0.40, h: 0.20 },
+      { y: 0.59, h: 0.20 },
+      { y: 0.77, h: 0.20 },
+    ];
+
+    // 1. Couche d'arrière-plan : peignes plus flous et plus sombres
+    for (const row of rows) {
+      const combCount = Math.max(1, Math.round((1 + Math.floor(rand() * 2)) * Math.max(1, aspect * 0.85)));
+      for (let c = 0; c < combCount; c++) {
+        const pitch = basePitch * rng(0.95, 1.25);
+        const count = 8 + Math.floor(rand() * 14);
+        const x0 = rng(-0.05, 0.85) * ew;
+        const top = (row.y + rng(-0.03, 0.04)) * eh;
+        const bot = top + (row.h * rng(0.85, 1.25)) * eh;
+        addComb({
+          x0,
+          count,
+          pitch,
+          top,
+          bot,
+          hw: pitch * 0.18,
+          bx: pitch * 0.32,
+          by: unit * 0.028,
+          energy: rng(70, 145),
+          edgeFade: true,
+        });
+      }
+    }
+
+    // 2. Couche principale : peignes nets et bien découpés sur chaque étage
+    for (const row of rows) {
+      const combCount = Math.max(2, Math.round((2 + Math.floor(rand() * 2)) * Math.max(1, aspect * 0.85)));
+      for (let c = 0; c < combCount; c++) {
+        const pitch = basePitch * rng(0.85, 1.12);
+        const count = 7 + Math.floor(rand() * 16);
+        const x0 = rng(-0.04, 0.86) * ew;
+        const top = (row.y + rng(-0.02, 0.03)) * eh;
+        const bot = top + (row.h * rng(0.85, 1.1)) * eh;
+        addComb({
+          x0,
+          count,
+          pitch,
+          top,
+          bot,
+          hw: Math.max(0.8, pitch * 0.15),
+          bx: Math.max(0.5, pitch * 0.11),
+          by: unit * 0.012,
+          energy: rng(170, 290),
+          edgeFade: true,
+        });
+      }
+    }
+
+    // 3. Quelques grands blocs verticaux traversant 2 étages (créent les zones rose-blanc incandescentes)
+    const tallCount = Math.max(2, Math.round((2 + Math.floor(rand() * 2)) * Math.max(1, aspect * 0.8)));
+    for (let t = 0; t < tallCount; t++) {
+      const pitch = basePitch * rng(1.0, 1.35);
+      const count = 4 + Math.floor(rand() * 7);
+      const x0 = rng(0.08, 0.82) * ew;
+      const top = rng(0.03, 0.32) * eh;
+      const bot = Math.min(eh * 0.86, top + rng(0.32, 0.52) * eh);
+      // Halo doux derrière le bloc incandescent
+      addComb({
+        x0,
+        count,
+        pitch,
+        top,
+        bot,
+        hw: pitch * 0.25,
+        bx: pitch * 0.45,
+        by: unit * 0.035,
+        energy: rng(130, 210),
+        edgeFade: true,
+      });
+      // Barres nettes très lumineuses devant
+      addComb({
+        x0,
+        count,
+        pitch,
+        top,
+        bot,
+        hw: Math.max(0.9, pitch * 0.17),
+        bx: Math.max(0.5, pitch * 0.12),
+        by: unit * 0.014,
+        energy: rng(240, 390),
+        edgeFade: true,
+      });
+    }
+
+    const data = new Float32Array(bars);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.viewport(0, 0, ew, eh);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(pRod);
+    gl.uniform2f(gl.getUniformLocation(pRod, 'R'), ew, eh);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, bars.length / 7);
+    gl.disable(gl.BLEND);
+
+    const checker = Math.max(2.25 * (w / 2752), 1.9);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, w, h);
+    gl.useProgram(pScr);
+    gl.uniform2f(gl.getUniformLocation(pScr, 'R'), w, h);
+    gl.uniform2f(gl.getUniformLocation(pScr, 'T'), checker, Math.max(0, Math.min(1, (checker * 2 - 2) / 1.5)));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    const ctx = targetCanvas.getContext('2d');
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(c, 0, 0, w, h);
+    return Promise.resolve();
+  }
+
+  window.FORGE.renderNeonBackground = renderNeonBackground;
+})();
