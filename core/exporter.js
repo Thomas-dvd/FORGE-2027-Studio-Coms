@@ -177,6 +177,49 @@
       const r = textEl.getBoundingClientRect();
       const fontSize = parseFloat(style.fontSize) * sy;
       ctx.save();
+
+      // Pour les paragraphes multi-lignes (retour à la ligne, justification, gras/italique, puces)
+      if (textEl.classList.contains('slide-body-line')) {
+        const walker = document.createTreeWalker(textEl, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        const textNodes = [];
+        let node;
+        while ((node = walker.nextNode())) {
+          if (node.nodeValue) textNodes.push(node);
+        }
+        ctx.textBaseline = 'alphabetic';
+        ctx.textAlign = 'left';
+
+        for (const tNode of textNodes) {
+          const parentEl = tNode.parentElement || textEl;
+          const pStyle = getComputedStyle(parentEl);
+          const pFontSize = parseFloat(pStyle.fontSize) * sy;
+          ctx.font = `${pStyle.fontStyle} ${pStyle.fontWeight} ${pFontSize}px ${pStyle.fontFamily}`;
+          ctx.fillStyle = pStyle.color;
+          const metrics = ctx.measureText('Hg');
+          const ascent = metrics.fontBoundingBoxAscent || pFontSize * 0.78;
+          const descent = metrics.fontBoundingBoxDescent || pFontSize * 0.22;
+          const boxH = ascent + descent;
+
+          const val = tNode.nodeValue;
+          const wordRe = /\S+/g;
+          let m;
+          while ((m = wordRe.exec(val)) !== null) {
+            range.setStart(tNode, m.index);
+            range.setEnd(tNode, m.index + m[0].length);
+            const rects = range.getClientRects();
+            if (!rects.length) continue;
+            const wr = rects[0];
+            const wx = (wr.left - frameRect.left) * sx;
+            const lineH = wr.height * sy;
+            const baselineY = (wr.top - frameRect.top) * sy + (lineH - boxH) / 2 + ascent;
+            ctx.fillText(m[0], wx, baselineY);
+          }
+        }
+        ctx.restore();
+        continue;
+      }
+
       ctx.font = `${style.fontStyle} ${style.fontWeight} ${fontSize}px ${style.fontFamily}`;
       if (style.letterSpacing && style.letterSpacing !== 'normal' && 'letterSpacing' in ctx) {
         const ls = parseFloat(style.letterSpacing);

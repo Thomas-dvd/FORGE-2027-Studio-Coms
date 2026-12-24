@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
-    href="https://fonts.googleapis.com/css2?family=Archivo:wght@800&family=Cormorant+Garamond:ital,wght@0,400;1,400&family=Playfair+Display:ital,wght@1,900&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Archivo:wght@800&family=Cormorant+Garamond:ital,wght@0,400;1,400&family=Playfair+Display:ital,wght@1,900&family=Work+Sans:ital,wght@0,400;0,700;1,400;1,700&display=swap"
     rel="stylesheet"
   />
   <link rel="stylesheet" href="./style.css" />
@@ -392,6 +392,18 @@
               mainBtn.textContent = 'Main';
               mainBtn.classList.toggle('is-active', state.activeSlide === 'main');
               mainBtn.addEventListener('click', () => {
+                if (state.activeSlide !== 'main') {
+                  state.slideHeaders = state.slideHeaders || {};
+                  state.slideBodies = state.slideBodies || {};
+                  state.slideBodyAligns = state.slideBodyAligns || {};
+                  state.slideBgSeeds = state.slideBgSeeds || {};
+                  state.slidePhotos = state.slidePhotos || {};
+                  state.slideHeaders[state.activeSlide] = state.slideHeader || '';
+                  state.slideBodies[state.activeSlide] = state.slideBody || '';
+                  state.slideBodyAligns[state.activeSlide] = state.slideBodyAlign || 'Top';
+                  state.slideBgSeeds[state.activeSlide] = state.bgNeonSeed || '4242';
+                  state.slidePhotos[state.activeSlide] = state.slidePhoto || null;
+                }
                 state.activeSlide = 'main';
                 renderSlidesUI();
                 syncFieldVisibility();
@@ -406,10 +418,51 @@
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'segmented-btn slide-btn';
-                btn.textContent = `Slide ${idx + 1}`;
+                btn.textContent = `Slide ${idx + 2}`;
                 btn.classList.toggle('is-active', state.activeSlide === slide.id);
                 btn.addEventListener('click', () => {
+                  state.slideHeaders = state.slideHeaders || {};
+                  state.slideBodies = state.slideBodies || {};
+                  state.slideBodyAligns = state.slideBodyAligns || {};
+                  state.slideBgSeeds = state.slideBgSeeds || {};
+                  state.slidePhotos = state.slidePhotos || {};
+                  if (state.activeSlide !== 'main') {
+                    state.slideHeaders[state.activeSlide] = state.slideHeader || '';
+                    state.slideBodies[state.activeSlide] = state.slideBody || '';
+                    state.slideBodyAligns[state.activeSlide] = state.slideBodyAlign || 'Top';
+                    state.slideBgSeeds[state.activeSlide] = state.bgNeonSeed || '4242';
+                    state.slidePhotos[state.activeSlide] = state.slidePhoto || null;
+                  }
                   state.activeSlide = slide.id;
+                  state.slideHeader = state.slideHeaders[slide.id] || '';
+                  state.slideBody = state.slideBodies[slide.id] || '';
+                  state.slideBodyAlign = state.slideBodyAligns[slide.id] || 'Top';
+                  state.bgNeonSeed = state.slideBgSeeds[slide.id] || '4242';
+                  state.slidePhoto = state.slidePhotos[slide.id] || null;
+                  const hInput = fieldsContainer.querySelector('#field-slideHeader');
+                  if (hInput) hInput.value = state.slideHeader;
+                  const bInput = fieldsContainer.querySelector('#field-slideBody');
+                  if (bInput) bInput.value = state.slideBody;
+                  const sInput = fieldsContainer.querySelector('#field-bgNeonSeed');
+                  if (sInput) sInput.value = state.bgNeonSeed;
+                  const pWrap = fieldNodes['slidePhoto'];
+                  if (pWrap) {
+                    const pInput = pWrap.querySelector('input[type="file"]');
+                    if (pInput) pInput.value = '';
+                    const pct = Math.round((state.slidePhoto?.zoom || 1) * 100);
+                    const slider = pWrap.querySelector('input[type="range"]');
+                    if (slider) slider.value = String(pct);
+                    const num = pWrap.querySelector('input[type="number"]');
+                    if (num) num.value = String(pct);
+                  }
+                  const aWrap = fieldNodes['slideBodyAlign'];
+                  if (aWrap) {
+                    aWrap.querySelectorAll('.segmented-btn').forEach((sb) => {
+                      const active = sb.dataset.value === state.slideBodyAlign;
+                      sb.classList.toggle('is-active', active);
+                      sb.setAttribute('aria-pressed', active ? 'true' : 'false');
+                    });
+                  }
                   renderSlidesUI();
                   syncFieldVisibility();
                   activeMount?.update(state);
@@ -418,15 +471,28 @@
                 const delBtn = document.createElement('button');
                 delBtn.type = 'button';
                 delBtn.className = 'slide-del-btn';
-                delBtn.title = `Delete Slide ${idx + 1}`;
-                delBtn.setAttribute('aria-label', `Delete Slide ${idx + 1}`);
+                delBtn.title = `Delete Slide ${idx + 2}`;
+                delBtn.setAttribute('aria-label', `Delete Slide ${idx + 2}`);
                 delBtn.textContent = '×';
                 delBtn.addEventListener('click', (e) => {
                   e.stopPropagation();
-                  if (!window.confirm(`Delete Slide ${idx + 1}?`)) return;
+                  if (!window.confirm(`Delete Slide ${idx + 2}?`)) return;
+                  if (state.slideHeaders) delete state.slideHeaders[slide.id];
+                  if (state.slideBodies) delete state.slideBodies[slide.id];
+                  if (state.slideBodyAligns) delete state.slideBodyAligns[slide.id];
+                  if (state.slideBgSeeds) delete state.slideBgSeeds[slide.id];
+                  if (state.slidePhotos) delete state.slidePhotos[slide.id];
                   state.slides.splice(idx, 1);
                   if (state.activeSlide === slide.id) {
                     state.activeSlide = 'main';
+                    state.slideHeader = '';
+                    state.slideBody = '';
+                    state.slideBodyAlign = 'Top';
+                    state.slidePhoto = null;
+                    const hInput = fieldsContainer.querySelector('#field-slideHeader');
+                    if (hInput) hInput.value = '';
+                    const bInput = fieldsContainer.querySelector('#field-slideBody');
+                    if (bInput) bInput.value = '';
                   }
                   renderSlidesUI();
                   syncFieldVisibility();
@@ -445,9 +511,50 @@
                 addBtn.className = 'btn-secondary slide-add-btn';
                 addBtn.textContent = field.addLabel || '+ Add slide';
                 addBtn.addEventListener('click', () => {
+                  state.slideHeaders = state.slideHeaders || {};
+                  state.slideBodies = state.slideBodies || {};
+                  state.slideBodyAligns = state.slideBodyAligns || {};
+                  state.slideBgSeeds = state.slideBgSeeds || {};
+                  state.slidePhotos = state.slidePhotos || {};
+                  if (state.activeSlide !== 'main') {
+                    state.slideHeaders[state.activeSlide] = state.slideHeader || '';
+                    state.slideBodies[state.activeSlide] = state.slideBody || '';
+                    state.slideBodyAligns[state.activeSlide] = state.slideBodyAlign || 'Top';
+                    state.slideBgSeeds[state.activeSlide] = state.bgNeonSeed || '4242';
+                    state.slidePhotos[state.activeSlide] = state.slidePhoto || null;
+                  }
                   const id = `slide-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
                   state.slides.push({ id });
                   state.activeSlide = id;
+                  state.slideHeader = '';
+                  state.slideBody = '';
+                  state.slideBodyAlign = 'Top';
+                  state.slidePhoto = null;
+                  state.bgNeonSeed = String(Math.floor(1000 + Math.random() * 9000));
+                  state.slideBgSeeds[id] = state.bgNeonSeed;
+                  const hInput = fieldsContainer.querySelector('#field-slideHeader');
+                  if (hInput) hInput.value = '';
+                  const bInput = fieldsContainer.querySelector('#field-slideBody');
+                  if (bInput) bInput.value = '';
+                  const sInput = fieldsContainer.querySelector('#field-bgNeonSeed');
+                  if (sInput) sInput.value = state.bgNeonSeed;
+                  const pWrap = fieldNodes['slidePhoto'];
+                  if (pWrap) {
+                    const pInput = pWrap.querySelector('input[type="file"]');
+                    if (pInput) pInput.value = '';
+                    const slider = pWrap.querySelector('input[type="range"]');
+                    if (slider) slider.value = '100';
+                    const num = pWrap.querySelector('input[type="number"]');
+                    if (num) num.value = '100';
+                  }
+                  const aWrap = fieldNodes['slideBodyAlign'];
+                  if (aWrap) {
+                    aWrap.querySelectorAll('.segmented-btn').forEach((sb) => {
+                      const active = sb.dataset.value === 'Top';
+                      sb.classList.toggle('is-active', active);
+                      sb.setAttribute('aria-pressed', active ? 'true' : 'false');
+                    });
+                  }
                   renderSlidesUI();
                   syncFieldVisibility();
                   activeMount?.update(state);
@@ -620,6 +727,78 @@
           wrap.appendChild(label);
 
           let input;
+          if (field.type === 'textarea') {
+            const toolbar = document.createElement('div');
+            toolbar.className = 'editor-toolbar';
+
+            const ta = document.createElement('textarea');
+            ta.id = `field-${field.key}`;
+            ta.className = 'editor-textarea';
+            ta.rows = field.rows || 6;
+            ta.placeholder = field.placeholder || '';
+            ta.value = state[field.key] ?? '';
+
+            const insertWrap = (before, after = '') => {
+              const start = ta.selectionStart ?? ta.value.length;
+              const end = ta.selectionEnd ?? ta.value.length;
+              const selected = ta.value.slice(start, end);
+              ta.value = ta.value.slice(0, start) + before + selected + after + ta.value.slice(end);
+              ta.focus();
+              ta.setSelectionRange(start + before.length, end + before.length);
+              state[field.key] = ta.value;
+              activeMount?.update(state);
+            };
+
+            const bulletBtn = document.createElement('button');
+            bulletBtn.type = 'button';
+            bulletBtn.className = 'editor-btn';
+            bulletBtn.title = 'Bullet point';
+            bulletBtn.textContent = '• List';
+            bulletBtn.addEventListener('click', () => {
+              const start = ta.selectionStart ?? ta.value.length;
+              const lineStart = ta.value.lastIndexOf('\n', start - 1) + 1;
+              const prefix = ta.value.slice(lineStart, lineStart + 2);
+              if (prefix === '• ' || prefix === '- ') {
+                ta.focus();
+                return;
+              }
+              ta.value = ta.value.slice(0, lineStart) + '• ' + ta.value.slice(lineStart);
+              ta.focus();
+              ta.setSelectionRange(start + 2, start + 2);
+              state[field.key] = ta.value;
+              activeMount?.update(state);
+            });
+
+            const boldBtn = document.createElement('button');
+            boldBtn.type = 'button';
+            boldBtn.className = 'editor-btn';
+            boldBtn.title = 'Bold';
+            boldBtn.innerHTML = '<strong>B</strong>';
+            boldBtn.addEventListener('click', () => insertWrap('**', '**'));
+
+            const italicBtn = document.createElement('button');
+            italicBtn.type = 'button';
+            italicBtn.className = 'editor-btn';
+            italicBtn.title = 'Italic';
+            italicBtn.innerHTML = '<em>I</em>';
+            italicBtn.addEventListener('click', () => insertWrap('*', '*'));
+
+            toolbar.appendChild(bulletBtn);
+            toolbar.appendChild(boldBtn);
+            toolbar.appendChild(italicBtn);
+
+            ta.addEventListener('input', () => {
+              state[field.key] = ta.value;
+              activeMount?.update(state);
+            });
+
+            wrap.appendChild(toolbar);
+            wrap.appendChild(ta);
+            fieldsContainer.appendChild(wrap);
+            fieldNodes[field.key] = wrap;
+            continue;
+          }
+
           if (field.type === 'select') {
             input = document.createElement('select');
             for (const optVal of field.options) {
@@ -918,27 +1097,95 @@
           const fmt = getFormat();
           const outW = fmt.width * 2;
           const outH = fmt.height * 2;
-          const isCustomBgTemplate =
-            activeTemplate?.id === 'sponsors' || activeTemplate?.id === 'background';
-          const useRedOutline =
-            bgOutlineCheckbox.checked && activeTemplate?.id === 'individu' && Boolean(bgImageObj);
-          const exportBg = isCustomBgTemplate
-            ? '#0c0809'
-            : bgSelect.value === 'image'
-              ? useRedOutline
-                ? '#ff2b06'
-                : '#0c0809'
-              : bgSelect.value;
-          await window.FORGE.exportFrameToPng({
-            frameEl: previewFrame,
-            width: outW,
-            height: outH,
-            background: exportBg,
-            backgroundImage: !isCustomBgTemplate && bgSelect.value === 'image' ? bgImageObj : null,
-            bgTransform: { zoom: bgZoom, panX: bgPanX, panY: bgPanY },
-            filename: activeTemplate.getFilename(state, fmt.id),
-            onBeforeDraw: (scale) => activeMount.rerender(scale),
-          });
+          const isIndividualWithSlides =
+            activeTemplate?.id === 'individual-legacy' &&
+            Array.isArray(state.slides) &&
+            state.slides.length > 0;
+
+          if (isIndividualWithSlides) {
+            state.slideHeaders = state.slideHeaders || {};
+            state.slideBodies = state.slideBodies || {};
+            state.slideBodyAligns = state.slideBodyAligns || {};
+            state.slideBgSeeds = state.slideBgSeeds || {};
+            state.slidePhotos = state.slidePhotos || {};
+
+            const origActive = state.activeSlide || 'main';
+            if (origActive !== 'main') {
+              state.slideHeaders[origActive] = state.slideHeader || '';
+              state.slideBodies[origActive] = state.slideBody || '';
+              state.slideBodyAligns[origActive] = state.slideBodyAlign || 'Top';
+              state.slideBgSeeds[origActive] = state.bgNeonSeed || '4242';
+              state.slidePhotos[origActive] = state.slidePhoto || null;
+            }
+
+            const slideIds = ['main', ...state.slides.map((s) => s.id)];
+            for (let i = 0; i < slideIds.length; i++) {
+              const sid = slideIds[i];
+              exportBtn.textContent = `Exporting ${i + 1}/${slideIds.length}...`;
+              state.activeSlide = sid;
+              if (sid !== 'main') {
+                state.slideHeader = state.slideHeaders[sid] || '';
+                state.slideBody = state.slideBodies[sid] || '';
+                state.slideBodyAlign = state.slideBodyAligns[sid] || 'Top';
+                state.bgNeonSeed = state.slideBgSeeds[sid] || '4242';
+                state.slidePhoto = state.slidePhotos[sid] || null;
+              }
+              activeMount.update(state);
+              await new Promise((r) => requestAnimationFrame(r));
+
+              const isMain = sid === 'main';
+              const exportBg = isMain
+                ? bgSelect.value === 'image'
+                  ? '#0c0809'
+                  : bgSelect.value
+                : '#0c0809';
+              await window.FORGE.exportFrameToPng({
+                frameEl: previewFrame,
+                width: outW,
+                height: outH,
+                background: exportBg,
+                backgroundImage: isMain && bgSelect.value === 'image' ? bgImageObj : null,
+                bgTransform: { zoom: bgZoom, panX: bgPanX, panY: bgPanY },
+                filename: activeTemplate.getFilename(state, fmt.id),
+                onBeforeDraw: (scale) => activeMount.rerender(scale),
+              });
+              if (i < slideIds.length - 1) {
+                await new Promise((r) => setTimeout(r, 180));
+              }
+            }
+
+            state.activeSlide = origActive;
+            if (origActive !== 'main') {
+              state.slideHeader = state.slideHeaders[origActive] || '';
+              state.slideBody = state.slideBodies[origActive] || '';
+              state.slideBodyAlign = state.slideBodyAligns[origActive] || 'Top';
+              state.bgNeonSeed = state.slideBgSeeds[origActive] || '4242';
+              state.slidePhoto = state.slidePhotos[origActive] || null;
+            }
+            activeMount.update(state);
+          } else {
+            const isCustomBgTemplate =
+              activeTemplate?.id === 'sponsors' || activeTemplate?.id === 'background';
+            const useRedOutline =
+              bgOutlineCheckbox.checked && activeTemplate?.id === 'individu' && Boolean(bgImageObj);
+            const exportBg = isCustomBgTemplate
+              ? '#0c0809'
+              : bgSelect.value === 'image'
+                ? useRedOutline
+                  ? '#ff2b06'
+                  : '#0c0809'
+                : bgSelect.value;
+            await window.FORGE.exportFrameToPng({
+              frameEl: previewFrame,
+              width: outW,
+              height: outH,
+              background: exportBg,
+              backgroundImage: !isCustomBgTemplate && bgSelect.value === 'image' ? bgImageObj : null,
+              bgTransform: { zoom: bgZoom, panX: bgPanX, panY: bgPanY },
+              filename: activeTemplate.getFilename(state, fmt.id),
+              onBeforeDraw: (scale) => activeMount.rerender(scale),
+            });
+          }
         } finally {
           activeMount.rerender();
           exportBtn.disabled = false;

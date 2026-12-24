@@ -13,7 +13,16 @@
         slides: [],
         slideBgMode: 'FORGE Neon (generated)',
         bgNeonSeed: '4242',
+        slideBgSeeds: {},
         slideBgImage: null,
+        slidePhoto: null,
+        slidePhotos: {},
+        slideHeader: '',
+        slideHeaders: {},
+        slideBody: '',
+        slideBodies: {},
+        slideBodyAlign: 'Top',
+        slideBodyAligns: {},
         firstName: '',
         lastName: '',
         neonPos: 'bottom-right',
@@ -53,6 +62,35 @@
         type: 'image',
         visibleWhen: (state) =>
           state.activeSlide !== 'main' && state.slideBgMode === 'Uploaded image',
+      },
+      {
+        key: 'slidePhoto',
+        label: 'Photo',
+        type: 'image',
+        adjustable: true,
+        visibleWhen: (state) => state.activeSlide !== 'main',
+      },
+      {
+        key: 'slideHeader',
+        label: 'Header text',
+        type: 'text',
+        placeholder: 'e.g. About, Bio, Talk...',
+        visibleWhen: (state) => state.activeSlide !== 'main',
+      },
+      {
+        key: 'slideBody',
+        label: 'Body text',
+        type: 'textarea',
+        rows: 7,
+        placeholder: 'Write your text here...\n• Bullet point 1\n• Bullet point 2',
+        visibleWhen: (state) => state.activeSlide !== 'main',
+      },
+      {
+        key: 'slideBodyAlign',
+        label: 'Text alignment',
+        type: 'segmented',
+        options: ['Top', 'Bottom'],
+        visibleWhen: (state) => state.activeSlide !== 'main',
       },
       {
         key: 'firstName',
@@ -132,7 +170,15 @@
       const first = clean(state.firstName);
       const last = clean(state.lastName);
       const role = clean(this.getStatusText(state));
-      return `FORGE_${role}_${first}_${last}_${formatId}.png`;
+      const activeId = state.activeSlide || 'main';
+      let slideLabel = 'main';
+      if (activeId !== 'main' && Array.isArray(state.slides)) {
+        const idx = state.slides.findIndex((s) => s.id === activeId);
+        if (idx >= 0) {
+          slideLabel = `slide_${idx + 2}`;
+        }
+      }
+      return `FORGE_${role}_${first}_${last}_${slideLabel}_${formatId}.png`;
     },
 
     mount(container, frameEl) {
@@ -147,18 +193,41 @@
       frame.insertBefore(slideBgEl, frame.firstChild);
       const slideNeonCanvas = slideBgEl.querySelector('.sponsor-neon-bg');
 
+      // Photo optionnelle déplaçable / redimensionnable sur les slides secondaires
+      const slidePhotoEl = document.createElement('img');
+      slidePhotoEl.className = 'sponsor-logo-el slide-photo-el';
+      slidePhotoEl.setAttribute('data-export-img', '');
+      slidePhotoEl.setAttribute('draggable', 'false');
+      slidePhotoEl.alt = '';
+      slidePhotoEl.style.display = 'none';
+      slidePhotoEl.style.zIndex = '2';
+      frame.appendChild(slidePhotoEl);
+
       // Ligne rouge continue de carrousel sur les slides (gauche bas -> angle droit haut -> sortie droite haut)
       const slidePathEl = document.createElement('div');
       slidePathEl.className = 'slide-red-path';
       slidePathEl.style.display = 'none';
+      slidePathEl.style.zIndex = '3';
       slidePathEl.innerHTML =
         '<div class="slide-seg slide-seg-bl" data-export-rect></div>' +
         '<div class="slide-seg slide-seg-v" data-export-rect></div>' +
-        '<div class="slide-seg slide-seg-tr" data-export-rect></div>';
+        '<div class="slide-seg slide-seg-tr" data-export-rect></div>' +
+        '<div class="slide-seg slide-seg-tr-end" data-export-rect style="display:none;"></div>' +
+        '<div class="slide-seg slide-seg-r" data-export-rect></div>' +
+        '<div class="slide-seg slide-seg-b" data-export-rect></div>' +
+        '<div class="slide-seg slide-seg-out-r" data-export-rect></div>' +
+        '<span class="role-tag slide-header-tag" data-export-text style="display:none;"></span>' +
+        '<div class="slide-body-wrap" style="display:none;"></div>';
       frame.appendChild(slidePathEl);
       const segBL = slidePathEl.querySelector('.slide-seg-bl');
       const segV = slidePathEl.querySelector('.slide-seg-v');
       const segTR = slidePathEl.querySelector('.slide-seg-tr');
+      const segTREnd = slidePathEl.querySelector('.slide-seg-tr-end');
+      const segR = slidePathEl.querySelector('.slide-seg-r');
+      const segB = slidePathEl.querySelector('.slide-seg-b');
+      const segOutR = slidePathEl.querySelector('.slide-seg-out-r');
+      const slideHeaderEl = slidePathEl.querySelector('.slide-header-tag');
+      const slideBodyEl = slidePathEl.querySelector('.slide-body-wrap');
       container.innerHTML = `
         <span data-hero="mark" class="mark-wrap">
           <span data-hero="fill"><span class="first-row"><span class="first-line"></span><i data-hero="square" data-export-rect aria-hidden="true"></i></span><span class="last-name"></span></span>
@@ -196,7 +265,65 @@
       let currentSeed = '0099';
       let currentVariant = 'Main';
       let currentIsFirstSlide = true;
+      let currentIsLastSlide = false;
+      let currentActiveId = 'main';
+      let currentPrevSlideId = null;
+      let currentSlideHeader = '';
+      let currentSlideBody = '';
+      let currentSlideBodyAlign = 'Top';
       let currentBgNeonSeed = 4242;
+      let measuredMainLine = null;
+      let latestState = null;
+      const slideExitYs = {};
+
+      function applyPhotoTransform() {
+        const photoData = latestState?.slidePhoto;
+        if (!photoData) {
+          slidePhotoEl.style.transform = 'translate(-50%, -50%)';
+          return;
+        }
+        const fw = frame.clientWidth || 1;
+        const fh = frame.clientHeight || 1;
+        const zoom = photoData.zoom || 1;
+        const px = (photoData.panX || 0) * fw;
+        const py = (photoData.panY || 0) * fh;
+        slidePhotoEl.style.transform = `translate(calc(-50% + ${px}px), calc(-50% + ${py}px)) scale(${zoom})`;
+      }
+
+      let photoDrag = null;
+      slidePhotoEl.addEventListener('pointerdown', (e) => {
+        if (!latestState?.slidePhoto || currentVariant !== 'Secondary') return;
+        e.preventDefault();
+        e.stopPropagation();
+        photoDrag = {
+          id: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          origX: latestState.slidePhoto.panX || 0,
+          origY: latestState.slidePhoto.panY || 0,
+        };
+        slidePhotoEl.classList.add('is-dragging');
+        slidePhotoEl.setPointerCapture(e.pointerId);
+      });
+
+      slidePhotoEl.addEventListener('pointermove', (e) => {
+        if (!photoDrag || e.pointerId !== photoDrag.id || !latestState?.slidePhoto) return;
+        e.stopPropagation();
+        const fw = frame.clientWidth || 1;
+        const fh = frame.clientHeight || 1;
+        latestState.slidePhoto.panX = photoDrag.origX + (e.clientX - photoDrag.startX) / fw;
+        latestState.slidePhoto.panY = photoDrag.origY + (e.clientY - photoDrag.startY) / fh;
+        applyPhotoTransform();
+      });
+
+      const endPhotoDrag = (e) => {
+        if (!photoDrag || e.pointerId !== photoDrag.id) return;
+        e.stopPropagation();
+        photoDrag = null;
+        slidePhotoEl.classList.remove('is-dragging');
+      };
+      slidePhotoEl.addEventListener('pointerup', endPhotoDrag);
+      slidePhotoEl.addEventListener('pointercancel', endPhotoDrag);
 
       function renderSlideBg() {
         const fw = frame.clientWidth;
@@ -208,39 +335,191 @@
           window.FORGE.renderNeonBackground(slideNeonCanvas, currentBgNeonSeed);
         }
 
-        // Aligne la ligne rouge sur la hauteur exacte de la barre de Main
+        // Hauteur exacte de la ligne rouge sur Main (pour l'entrée de la Slide 2)
         const baseSize = Math.max(12, Math.min(fw * 0.125, fh * 0.1875));
         const t = Math.max(2, baseSize * 0.035);
-        const yBottom = fh - (fw * 0.07 - baseSize * 0.057);
+        const yMainLine =
+          measuredMainLine &&
+          Math.abs(measuredMainLine.fw - fw) < 1 &&
+          Math.abs(measuredMainLine.fh - fh) < 1
+            ? measuredMainLine.y
+            : fh - (fw * 0.07 - baseSize * 0.057);
         const xCorner = fw * 0.08;
         const yTop = fw * 0.08;
+        const xRight = fw - fw * 0.08;
+        // Limite basse du carré rouge : même marge de 8% que les côtés gauche et droit
+        const yBottom = fh - fw * 0.08;
+        const bodyGap = fw * 0.05;
         const isFirstSlide = currentIsFirstSlide;
+        const isBottom = currentSlideBodyAlign === 'Bottom';
 
-        if (isFirstSlide) {
-          segBL.style.display = 'block';
-          segV.style.display = 'block';
-          segBL.style.left = '0px';
-          segBL.style.top = `${yBottom - t / 2}px`;
-          segBL.style.width = `${xCorner + t / 2}px`;
-          segBL.style.height = `${t}px`;
+        // Rend d'abord le corps de texte pour pouvoir mesurer sa position réelle si aligné en bas
+        const rawBody = (currentSlideBody || '').replace(/\r\n/g, '\n');
+        const hasBody = Boolean(rawBody.trim());
+        if (!hasBody) {
+          slideBodyEl.style.display = 'none';
+          slideBodyEl.innerHTML = '';
+        } else {
+          const escapeHtml = (s) =>
+            s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          const formatInline = (s) =>
+            escapeHtml(s)
+              .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+              .replace(/\*(.+?)\*/g, '<em>$1</em>');
 
-          segV.style.left = `${xCorner - t / 2}px`;
-          segV.style.top = `${yTop - t / 2}px`;
-          segV.style.width = `${t}px`;
-          segV.style.height = `${Math.max(0, yBottom - yTop) + t}px`;
+          const bodyFontSize = Math.max(9, Math.min(fw * 0.024, fh * 0.020));
+          slideBodyEl.style.left = `${xCorner + bodyGap}px`;
+          slideBodyEl.style.right = `${fw - xRight + bodyGap}px`;
+          slideBodyEl.style.top = `${yTop + bodyGap}px`;
+          slideBodyEl.style.bottom = `${fh - yBottom + bodyGap}px`;
+          slideBodyEl.style.fontSize = `${bodyFontSize}px`;
+          slideBodyEl.style.justifyContent = isBottom ? 'flex-end' : 'flex-start';
+          slideBodyEl.style.display = 'flex';
+
+          const lines = rawBody.split('\n');
+          slideBodyEl.innerHTML = lines
+            .map((line) => {
+              const trimmed = line.trimStart();
+              if (!trimmed) {
+                return '<span class="slide-body-line is-empty"></span>';
+              }
+              if (trimmed.startsWith('• ') || trimmed.startsWith('- ')) {
+                return `<span class="slide-body-line is-bullet" data-export-text>• ${formatInline(trimmed.slice(2))}</span>`;
+              }
+              return `<span class="slide-body-line" data-export-text>${formatInline(line)}</span>`;
+            })
+            .join('');
+        }
+
+        // Hauteurs du cadre rouge :
+        // - Top : ligne du haut fixée à yTop, ligne du bas ajustée juste sous le texte
+        // - Bottom : ligne du bas fixée à yBottom, ligne du haut ajustée juste au-dessus du texte
+        let yFrameTop = yTop;
+        let yFrameBottom = yBottom;
+        if (isBottom) {
+          if (hasBody && slideBodyEl.firstElementChild) {
+            const frameRect = frame.getBoundingClientRect();
+            const firstLineRect = slideBodyEl.firstElementChild.getBoundingClientRect();
+            const bodyTop = firstLineRect.top - frameRect.top;
+            yFrameTop = Math.max(yTop, Math.min(yBottom - fw * 0.08, bodyTop - bodyGap));
+          } else {
+            yFrameTop = Math.max(yTop, yBottom - fw * 0.25);
+          }
+        } else {
+          if (hasBody && slideBodyEl.lastElementChild) {
+            const frameRect = frame.getBoundingClientRect();
+            const lastLineRect = slideBodyEl.lastElementChild.getBoundingClientRect();
+            const bodyBottom = lastLineRect.bottom - frameRect.top;
+            yFrameBottom = Math.min(yBottom, Math.max(yTop + fw * 0.08, bodyBottom + bodyGap));
+          } else {
+            yFrameBottom = Math.min(yBottom, yTop + fw * 0.25);
+          }
+        }
+
+        // Hauteur d'entrée de la ligne rouge venant de la gauche :
+        // - Slide 2 (depuis Main) : hauteur exacte mesurée sur Main (yMainLine)
+        // - Slide 3+ (depuis la slide précédente) : hauteur de sortie droite (yOut) de la slide précédente
+        let yIn = yMainLine;
+        if (!isFirstSlide) {
+          yIn =
+            currentPrevSlideId && typeof slideExitYs[currentPrevSlideId] === 'number'
+              ? slideExitYs[currentPrevSlideId]
+              : yTop;
+        }
+
+        // Hauteur de sortie à droite : choisit le côté (haut ou bas du cadre) le plus éloigné verticalement de yIn
+        const yOut =
+          Math.abs(yIn - yFrameTop) >= Math.abs(yIn - yFrameBottom) ? yFrameTop : yFrameBottom;
+
+        // Mémorise la hauteur de sortie droite de cette slide pour la slide suivante
+        if (currentActiveId && currentActiveId !== 'main') {
+          slideExitYs[currentActiveId] = yOut;
+        }
+
+        // Segment d'entrée horizontal depuis le bord gauche jusqu'au cadre (xCorner)
+        segBL.style.display = 'block';
+        segBL.style.left = '0px';
+        segBL.style.top = `${yIn - t / 2}px`;
+        segBL.style.width = `${xCorner + t / 2}px`;
+        segBL.style.height = `${t}px`;
+
+        // Segment gauche vertical (relie toujours l'entrée yIn au cadre [yFrameTop, yFrameBottom])
+        const vTop = Math.min(yFrameTop, yIn);
+        const vBottom = Math.max(yFrameBottom, yIn);
+        segV.style.display = 'block';
+        segV.style.left = `${xCorner - t / 2}px`;
+        segV.style.top = `${vTop - t / 2}px`;
+        segV.style.width = `${t}px`;
+        segV.style.height = `${Math.max(0, vBottom - vTop) + t}px`;
+
+        // Segment droit vertical (ferme l'encadrement à droite)
+        segR.style.display = 'block';
+        segR.style.left = `${xRight - t / 2}px`;
+        segR.style.top = `${yFrameTop - t / 2}px`;
+        segR.style.width = `${t}px`;
+        segR.style.height = `${Math.max(0, yFrameBottom - yFrameTop) + t}px`;
+
+        // Segment bas horizontal (ferme l'encadrement en bas entre xCorner et xRight)
+        segB.style.display = 'block';
+        segB.style.left = `${xCorner - t / 2}px`;
+        segB.style.top = `${yFrameBottom - t / 2}px`;
+        segB.style.width = `${Math.max(0, xRight - xCorner) + t}px`;
+        segB.style.height = `${t}px`;
+
+        // Segment de sortie vers le bord droit à la hauteur yOut (masqué sur la dernière slide)
+        if (currentIsLastSlide) {
+          segOutR.style.display = 'none';
+        } else {
+          segOutR.style.display = 'block';
+          segOutR.style.left = `${xRight - t / 2}px`;
+          segOutR.style.top = `${yOut - t / 2}px`;
+          segOutR.style.width = `${Math.max(0, fw - xRight) + t / 2 + 2}px`;
+          segOutR.style.height = `${t}px`;
+        }
+
+        const yLine = yFrameTop;
+
+        const headerText = (currentSlideHeader || '').trim();
+        if (!headerText) {
+          slideHeaderEl.style.display = 'none';
+          segTREnd.style.display = 'none';
 
           segTR.style.left = `${xCorner - t / 2}px`;
-          segTR.style.top = `${yTop - t / 2}px`;
-          segTR.style.width = `${fw - xCorner + t / 2 + 2}px`;
+          segTR.style.top = `${yLine - t / 2}px`;
+          segTR.style.width = `${Math.max(0, xRight - xCorner) + t}px`;
           segTR.style.height = `${t}px`;
         } else {
-          // À partir de la slide 2 : ligne rouge uniquement en haut, bord à bord
-          segBL.style.display = 'none';
-          segV.style.display = 'none';
-          segTR.style.left = '0px';
-          segTR.style.top = `${yTop - t / 2}px`;
-          segTR.style.width = `${fw + 2}px`;
+          const headerFontSize = baseSize * 0.56;
+          slideHeaderEl.textContent = headerText;
+          slideHeaderEl.style.position = 'absolute';
+          slideHeaderEl.style.fontSize = `${headerFontSize}px`;
+          slideHeaderEl.style.whiteSpace = 'nowrap';
+          slideHeaderEl.style.display = 'block';
+
+          const rightMargin = fw - xRight + headerFontSize * 0.5;
+          const textGap = headerFontSize * 0.3;
+
+          slideHeaderEl.style.right = `${rightMargin}px`;
+          slideHeaderEl.style.left = 'auto';
+          // Aligne proportionnellement à .role-line (transform: translateY(0.1em) pour 0.72em) sur Main et Company
+          slideHeaderEl.style.top = `${yLine - headerFontSize * 0.5 - headerFontSize * (0.1 / 0.72)}px`;
+
+          const textW = slideHeaderEl.getBoundingClientRect().width || headerFontSize * headerText.length * 0.55;
+          const textRight = fw - rightMargin;
+          const textLeft = textRight - textW;
+
+          // Ligne haute avant le texte
+          segTR.style.left = `${xCorner - t / 2}px`;
+          segTR.style.top = `${yLine - t / 2}px`;
+          segTR.style.width = `${Math.max(0, textLeft - textGap - (xCorner - t / 2))}px`;
           segTR.style.height = `${t}px`;
+
+          // Ligne haute après le texte jusqu'à l'angle droit (xRight)
+          segTREnd.style.display = 'block';
+          segTREnd.style.left = `${textRight + textGap}px`;
+          segTREnd.style.top = `${yLine - t / 2}px`;
+          segTREnd.style.width = `${Math.max(0, xRight - (textRight + textGap)) + t / 2}px`;
+          segTREnd.style.height = `${t}px`;
         }
       }
 
@@ -309,6 +588,18 @@
         roleRow.style.width = `${frameRect.width + 4}px`;
         roleRow.style.setProperty('--right-ext', `${rightExt + 2}px`);
 
+        // Mémorise la position verticale exacte du centre de la ligne rouge sur Main
+        if (roleLineLeft.style.display !== 'none') {
+          const lineRect = roleLineLeft.getBoundingClientRect();
+          if (lineRect.height > 0) {
+            measuredMainLine = {
+              fw: frameRect.width,
+              fh: frameRect.height,
+              y: (lineRect.top + lineRect.bottom) / 2 - frameRect.top,
+            };
+          }
+        }
+
         // Centre verticalement le rôle entre la barre rouge et le bas du cadre
         if (personRoleEl.style.display !== 'none') {
           const refEl = roleLineLeft.style.display !== 'none' ? roleLineLeft : roleRow;
@@ -358,18 +649,46 @@
 
       return {
         update(state, renderScale) {
+          latestState = state;
           const activeId = state.activeSlide || 'main';
+          currentActiveId = activeId;
           currentVariant = activeId === 'main' ? 'Main' : 'Secondary';
           const slides = Array.isArray(state.slides) ? state.slides : [];
-          currentIsFirstSlide = slides.length > 0 && slides[0].id === activeId;
+          const activeIdx = slides.findIndex((s) => s.id === activeId);
+          currentIsFirstSlide = activeIdx === 0;
+          currentIsLastSlide = slides.length > 0 && activeIdx === slides.length - 1;
+          currentPrevSlideId = activeIdx > 0 ? slides[activeIdx - 1].id : null;
           if (currentVariant === 'Secondary') {
             mark.style.display = 'none';
             if (overlayLayer && overlayLayer.getContext) {
               const octx = overlayLayer.getContext('2d');
               octx.clearRect(0, 0, overlayLayer.width, overlayLayer.height);
             }
+            state.slideBgSeeds = state.slideBgSeeds || {};
+            state.slideBgSeeds[activeId] = state.bgNeonSeed || '4242';
             currentBgNeonSeed =
-              parseInt(String(state.bgNeonSeed || '4242').replace(/\D/g, ''), 10) || 4242;
+              parseInt(String(state.slideBgSeeds[activeId]).replace(/\D/g, ''), 10) || 4242;
+            state.slideHeaders = state.slideHeaders || {};
+            state.slideHeaders[activeId] = state.slideHeader || '';
+            currentSlideHeader = state.slideHeaders[activeId];
+            state.slideBodies = state.slideBodies || {};
+            state.slideBodies[activeId] = state.slideBody || '';
+            currentSlideBody = state.slideBodies[activeId];
+            state.slideBodyAligns = state.slideBodyAligns || {};
+            state.slideBodyAligns[activeId] = state.slideBodyAlign || 'Top';
+            currentSlideBodyAlign = state.slideBodyAligns[activeId];
+            state.slidePhotos = state.slidePhotos || {};
+            state.slidePhotos[activeId] = state.slidePhoto || null;
+            if (state.slidePhoto && state.slidePhoto.url) {
+              if (slidePhotoEl.getAttribute('src') !== state.slidePhoto.url) {
+                slidePhotoEl.src = state.slidePhoto.url;
+              }
+              slidePhotoEl.style.display = 'block';
+              applyPhotoTransform();
+            } else {
+              slidePhotoEl.style.display = 'none';
+              slidePhotoEl.removeAttribute('src');
+            }
             slideBgEl.style.display = 'block';
             slideBgEl.style.zIndex = '1';
             slidePathEl.style.display = 'block';
@@ -393,6 +712,7 @@
           }
           slideBgEl.style.display = 'none';
           slidePathEl.style.display = 'none';
+          slidePhotoEl.style.display = 'none';
           frame._templateBg = null;
           mark.style.display = 'flex';
 
@@ -435,12 +755,14 @@
         rerender(renderScale) {
           if (currentVariant === 'Secondary') {
             renderSlideBg();
+            applyPhotoTransform();
             return;
           }
           fitFontSize();
           engine.render(renderScale, currentNeonOpts);
         },
         destroy() {
+          slidePhotoEl.remove();
           slidePathEl.remove();
           slideBgEl.remove();
           frame._templateBg = null;
