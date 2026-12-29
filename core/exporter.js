@@ -3,6 +3,92 @@
 (function () {
   window.FORGE = window.FORGE || {};
 
+  function splitTopLevel(str, sep) {
+    const out = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < str.length; i++) {
+      const ch = str[i];
+      if (ch === '(') depth++;
+      else if (ch === ')') depth = Math.max(0, depth - 1);
+      else if (ch === sep && depth === 0) {
+        const part = str.slice(start, i).trim();
+        if (part) out.push(part);
+        start = i + 1;
+      }
+    }
+    const tail = str.slice(start).trim();
+    if (tail) out.push(tail);
+    return out;
+  }
+
+  function parseSingleShadow(raw) {
+    const s = (raw || '').trim();
+    if (!s || s === 'none') return null;
+    // Extract color token (rgb/rgba/hsl/hsla/#hex or named keyword)
+    let color = 'rgba(12, 8, 9, 1)';
+    let rest = s;
+    const fnColor = s.match(/(?:rgba?|hsla?)\([^)]*\)|#[0-9a-fA-F]{3,8}/);
+    if (fnColor) {
+      color = fnColor[0];
+      rest = (s.slice(0, fnColor.index) + ' ' + s.slice(fnColor.index + fnColor[0].length)).trim();
+    }
+    const nums = rest.match(/-?\d*\.?\d+px|-?\d*\.?\d+/g) || [];
+    if (nums.length < 2) return null;
+    const ox = parseFloat(nums[0]) || 0;
+    const oy = parseFloat(nums[1]) || 0;
+    const blur = nums.length >= 3 ? Math.max(0, parseFloat(nums[2]) || 0) : 0;
+    return { color, ox, oy, blur };
+  }
+
+  function parseCssTextShadows(raw) {
+    if (!raw || raw === 'none') return [];
+    return splitTopLevel(raw, ',').map(parseSingleShadow).filter(Boolean);
+  }
+
+  function parseCssDropShadows(filterStr) {
+    if (!filterStr || filterStr === 'none' || !filterStr.includes('drop-shadow(')) return [];
+    const shadows = [];
+    const marker = 'drop-shadow(';
+    let idx = 0;
+    while ((idx = filterStr.indexOf(marker, idx)) !== -1) {
+      let i = idx + marker.length;
+      let depth = 1;
+      const start = i;
+      while (i < filterStr.length && depth > 0) {
+        if (filterStr[i] === '(') depth++;
+        else if (filterStr[i] === ')') depth--;
+        i++;
+      }
+      const parsed = parseSingleShadow(filterStr.slice(start, i - 1));
+      if (parsed) shadows.push(parsed);
+      idx = i;
+    }
+    return shadows;
+  }
+
+  function drawWithShadows(ctx, shadows, sx, sy, offDist, drawFn) {
+    if (!shadows || !shadows.length) {
+      drawFn(0, 0);
+      return;
+    }
+    const sAvg = (sx + sy) / 2;
+    // CSS draws the first shadow on top of subsequent shadows; draw back-to-front
+    for (let i = shadows.length - 1; i >= 0; i--) {
+      const sh = shadows[i];
+      ctx.shadowColor = sh.color;
+      ctx.shadowBlur = sh.blur * sAvg;
+      ctx.shadowOffsetX = sh.ox * sx + offDist;
+      ctx.shadowOffsetY = sh.oy * sy;
+      drawFn(-offDist, 0);
+    }
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+    drawFn(0, 0);
+  }
+
   async function exportFrameToPng({ frameEl, width, height, background, backgroundImage, bgTransform, filename, onBeforeDraw }) {
     const out = document.createElement('canvas');
     out.width = width;
@@ -112,6 +198,7 @@
     const frameRect = frameEl.getBoundingClientRect();
     const sx = width / frameRect.width;
     const sy = height / frameRect.height;
+    const shadowOffDist = Math.max(width, height) + 2000;
 
     if (onBeforeDraw) {
       await onBeforeDraw(Math.max(2, sx));
@@ -159,18 +246,11 @@
       ctx.save();
       const alpha = parseFloat(style.opacity);
       if (Number.isFinite(alpha) && alpha < 1) ctx.globalAlpha = Math.max(0, alpha);
-      // Preserve PNG-contour drop-shadow when defined in CSS filter (e.g. logo strips & main FORGE logo)
-      if (style.filter && style.filter.includes('drop-shadow')) {
-        ctx.shadowColor = 'rgba(12, 8, 9, 0.92)';
-        ctx.shadowBlur = Math.max(6, Math.min(iw, ih) * 0.16);
-        ctx.shadowOffsetX = 0;
-        ctx.shadowOffsetY = Math.max(2, Math.min(iw, ih) * 0.03);
-      }
-      ctx.drawImage(imgEl, ix, iy, iw, ih);
-      ctx.shadowColor = 'transparent';
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = 0;
+      // Preserve every PNG-contour drop-shadow layer defined in CSS filter
+      const imgShadows = parseCssDropShadows(style.filter);
+      drawWithShadows(ctx, imgShadows, sx, sy, shadowOffDist, (dx, dy) => {
+        ctx.drawImage(imgEl, ix + dx, iy + dy, iw, ih);
+      });
       const customBw = parseFloat(imgEl.dataset.exportBorderWidth);
       const cssBw = parseFloat(style.borderTopWidth) || 0;
       const bwPx = Number.isFinite(customBw) && customBw > 0 ? customBw : cssBw;
@@ -269,18 +349,7 @@
           const pAlpha = parseFloat(pStyle.opacity);
           ctx.globalAlpha = Number.isFinite(pAlpha) ? Math.max(0, Math.min(1, pAlpha)) : 1;
           ctx.fillStyle = pStyle.color;
-          // Apply strong dark drop shadow when textShadow is defined in CSS
-          if (pStyle.textShadow && pStyle.textShadow !== 'none') {
-            ctx.shadowColor = 'rgba(12, 8, 9, 1)';
-            ctx.shadowBlur = Math.max(6, pFontSize * 0.45);
-            ctx.shadowOffsetX = 0;
-            ctx.shadowOffsetY = Math.max(2, pFontSize * 0.08);
-          } else {
-            ctx.shadowColor = 'transparent';
-            ctx.shadowBlur = 0;
-            ctx.shadowOffsetX = 0;
-            ctx.shadowOffsetY = 0;
-          }
+          const pShadows = parseCssTextShadows(pStyle.textShadow);
           const metrics = ctx.measureText('Hg');
           const ascent = metrics.fontBoundingBoxAscent || pFontSize * 0.78;
           const descent = metrics.fontBoundingBoxDescent || pFontSize * 0.22;
@@ -298,7 +367,10 @@
             const wx = (wr.left - frameRect.left) * sx;
             const lineH = wr.height * sy;
             const baselineY = (wr.top - frameRect.top) * sy + (lineH - boxH) / 2 + ascent;
-            ctx.fillText(m[0], wx, baselineY);
+            const word = m[0];
+            drawWithShadows(ctx, pShadows, sx, sy, shadowOffDist, (dx, dy) => {
+              ctx.fillText(word, wx + dx, baselineY + dy);
+            });
           }
         }
         ctx.restore();
@@ -323,18 +395,25 @@
       const baselineY = (probe.getBoundingClientRect().bottom - frameRect.top) * sy;
       probe.remove();
 
+      const tShadows = parseCssTextShadows(style.textShadow);
       if (style.textAlign === 'center') {
         ctx.textAlign = 'center';
         const centerX = ((r.left + r.right) / 2 - frameRect.left) * sx;
-        ctx.fillText(text, centerX, baselineY);
+        drawWithShadows(ctx, tShadows, sx, sy, shadowOffDist, (dx, dy) => {
+          ctx.fillText(text, centerX + dx, baselineY + dy);
+        });
       } else if (style.textAlign === 'left' || style.textAlign === 'start') {
         ctx.textAlign = 'left';
         const leftX = (r.left - frameRect.left) * sx;
-        ctx.fillText(text, leftX, baselineY);
+        drawWithShadows(ctx, tShadows, sx, sy, shadowOffDist, (dx, dy) => {
+          ctx.fillText(text, leftX + dx, baselineY + dy);
+        });
       } else {
         ctx.textAlign = 'right';
         const rightX = (r.right - frameRect.left) * sx;
-        ctx.fillText(text, rightX, baselineY);
+        drawWithShadows(ctx, tShadows, sx, sy, shadowOffDist, (dx, dy) => {
+          ctx.fillText(text, rightX + dx, baselineY + dy);
+        });
       }
       ctx.restore();
     }

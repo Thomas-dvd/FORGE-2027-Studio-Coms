@@ -63,6 +63,7 @@
         dateLine: 'EARLY APPLICATION OPENING',
         showDateBox: true,
         showRedFrame: true,
+        showBottomBand: true,
         showNeonDeco: false,
         neonDecoSeed: '2027',
         topLogos: [
@@ -156,6 +157,11 @@
       {
         key: 'showRedFrame',
         label: 'Show corner-loop frame',
+        type: 'checkbox',
+      },
+      {
+        key: 'showBottomBand',
+        label: 'Dark bar behind partner logos',
         type: 'checkbox',
       },
       {
@@ -308,20 +314,79 @@
 
         overlayEl.innerHTML = '';
 
-        // Optional corner-loop frame
+        // Pre-measure bottom logo strip so the red frame bottom edge sits cleanly above "CO-ORGANIZED BY"
+        const validBottomLogos = Array.isArray(state.bottomLogos)
+          ? state.bottomLogos.filter((l) => l && l.img && l.url)
+          : [];
+        const hasBottomLogos = validBottomLogos.length > 0;
+        const bottomStripPadX = Math.round(fw * 0.05);
+        const bottomStripBottom = Math.round(fh * 0.042);
+        const bottomGapPx = Math.max(8, Math.round(minDim * 0.024));
+        const bottomMaxRowH = Math.min(fh * 0.19, minDim * 0.18);
+        const bottomLblSize = Math.max(9, Math.round(minDim * 0.02));
+        const bottomLblGap = Math.max(5, Math.round(minDim * 0.015));
+
+        let bottomRowH = 0;
+        let bottomStripTotalH = 0;
+        if (hasBottomLogos) {
+          const bAvailW = Math.max(60, fw - bottomStripPadX * 2);
+          const bAspects = validBottomLogos.map((l) => {
+            const iw = l.img.naturalWidth || l.img.width || 1;
+            const ih = l.img.naturalHeight || l.img.height || 1;
+            return Math.max(0.25, Math.min(6, iw / ih));
+          });
+          const bScales = validBottomLogos.map((l) => {
+            const s = Number(l.scale);
+            return Number.isFinite(s) && s > 0 ? s : 1;
+          });
+          const bSumWeighted = bAspects.reduce((a, r, i) => a + r * bScales[i], 0);
+          const bTotalGap = bottomGapPx * Math.max(0, validBottomLogos.length - 1);
+          const bWidthLimitedH =
+            bSumWeighted > 0 ? Math.max(10, (bAvailW - bTotalGap) / bSumWeighted) : bottomMaxRowH;
+          bottomRowH = Math.max(10, Math.min(bottomMaxRowH, bWidthLimitedH));
+          // Visual max height accounts for scaled logos (e.g. 120% scale)
+          const bMaxScale = Math.max(1, ...bScales);
+          bottomStripTotalH = Math.round(bottomRowH * bMaxScale) + bottomLblGap + bottomLblSize;
+        }
+
+        const bottomBandTopPad = Math.max(10, Math.round(fh * 0.018));
+        const bottomBandH = hasBottomLogos
+          ? Math.round(bottomStripBottom + bottomStripTotalH + bottomBandTopPad)
+          : 0;
+        const cornerOffBottom = hasBottomLogos
+          ? state.showBottomBand
+            ? Math.round(bottomBandH + Math.max(12, fh * 0.02))
+            : Math.round(bottomStripBottom + bottomStripTotalH + Math.max(14, fh * 0.028))
+          : cornerOff;
+        const frameBottom = hasBottomLogos
+          ? Math.round(cornerOffBottom + cornerSz - redW)
+          : inset;
+
+        // Full-width dark bar behind the CO-ORGANIZED BY + partner logos footer (behind images in export via data-behind-img)
+        if (hasBottomLogos && state.showBottomBand) {
+          const bandEl = document.createElement('div');
+          bandEl.setAttribute('data-export-rect', '');
+          bandEl.setAttribute('data-behind-img', '');
+          bandEl.style.cssText =
+            `position:absolute;left:0;right:0;bottom:0;height:${bottomBandH}px;` +
+            `background-color:${COLORS.dark};`;
+          overlayEl.appendChild(bandEl);
+        }
+
+        // Optional corner-loop frame (bottom edge raised above CO-ORGANIZED BY strip when present)
         if (state.showRedFrame) {
           const frameBox = document.createElement('div');
           frameBox.setAttribute('data-export-box', '');
           frameBox.style.cssText =
-            `position:absolute;left:${inset}px;top:${inset}px;right:${inset}px;bottom:${inset}px;` +
+            `position:absolute;left:${inset}px;top:${inset}px;right:${inset}px;bottom:${frameBottom}px;` +
             `border:${redW}px solid ${COLORS.red};box-sizing:border-box;`;
           overlayEl.appendChild(frameBox);
 
           const corners = [
             `left:${cornerOff}px;top:${cornerOff}px;`,
             `right:${cornerOff}px;top:${cornerOff}px;`,
-            `left:${cornerOff}px;bottom:${cornerOff}px;`,
-            `right:${cornerOff}px;bottom:${cornerOff}px;`,
+            `left:${cornerOff}px;bottom:${cornerOffBottom}px;`,
+            `right:${cornerOff}px;bottom:${cornerOffBottom}px;`,
           ];
           for (const cCss of corners) {
             const c = document.createElement('div');
@@ -422,7 +487,8 @@
           const valid = Array.isArray(rawLogos) ? rawLogos.filter((l) => l && l.img && l.url) : [];
           if (!valid.length) return;
 
-          const stripPadX = Math.round(fw * (state.showRedFrame ? 0.1 : 0.06));
+          const stripPadX =
+            opts.padX != null ? opts.padX : Math.round(fw * (state.showRedFrame ? 0.1 : 0.06));
           const stripAvailW = Math.max(60, fw - stripPadX * 2);
           const gapPx =
             opts.gapPx != null
@@ -508,14 +574,16 @@
           posCss: `top:${Math.round(topZoneStart + (topZoneH - Math.min(topZoneH, minDim * 0.12)) / 2)}px;`,
         });
 
-        // Bottom logo strip in the lower third with "CO-ORGANIZED BY" label above
-        const stripBottom = Math.round(fh * (state.showRedFrame ? 0.1 : 0.075));
-        renderLogoStrip(state.bottomLogos, {
-          label: 'CO-ORGANIZED BY',
-          gapPx: Math.max(6, Math.round(minDim * 0.022)),
-          maxRowH: Math.min(fh * 0.16, minDim * 0.15),
-          posCss: `bottom:${stripBottom}px;`,
-        });
+        // Bottom logo strip below the raised red frame with "CO-ORGANIZED BY" label above
+        if (hasBottomLogos) {
+          renderLogoStrip(state.bottomLogos, {
+            label: 'CO-ORGANIZED BY',
+            padX: bottomStripPadX,
+            gapPx: bottomGapPx,
+            maxRowH: bottomMaxRowH,
+            posCss: `bottom:${bottomStripBottom}px;`,
+          });
+        }
       }
 
       function layout() {
