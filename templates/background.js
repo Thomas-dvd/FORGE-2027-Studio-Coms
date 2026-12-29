@@ -6,6 +6,7 @@
   const template = {
     id: 'background',
     label: 'Background generator',
+    category: 'resource',
 
     defaultState() {
       return {

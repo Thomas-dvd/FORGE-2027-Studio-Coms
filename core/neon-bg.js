@@ -48,6 +48,25 @@ void main() {
   o = vec4(col, 1.);
 }`;
 
+  const SCR_BORDER_FS = `#version 300 es
+precision highp float;
+uniform sampler2D E, C; uniform vec2 R, T; out vec4 o;
+vec4 ramp(float e) { return texture(C, vec2((e / 15. + .5) / 52., .5)); }
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, R.y - gl_FragCoord.y);
+  vec4 t = texture(E, gl_FragCoord.xy / R);
+  float e = clamp(t.r * 1024., 0., 765.);
+  if (e < 1.5) {
+    o = vec4(0., 0., 0., 0.);
+    return;
+  }
+  vec2 q = cos(3.14159265 / T.x * p);
+  vec3 c = ramp(clamp(e + ramp(e).a * 255. * T.y * q.x * q.y, 0., 765.)).rgb;
+  float alpha = clamp(pow(clamp((e - 1.5) / 210., 0., 1.), 0.78), 0., 1.);
+  vec3 col = clamp(c / max(alpha, 0.18), 0., 1.);
+  o = vec4(col, alpha);
+}`;
+
   function mulberry32(a) {
     return function () {
       let t = (a += 0x6d2b79f5);
@@ -63,6 +82,8 @@ void main() {
     if (glCtx) return glCtx;
     const c = document.createElement('canvas');
     const gl = c.getContext('webgl2', {
+      alpha: true,
+      premultipliedAlpha: false,
       antialias: false,
       depth: false,
       stencil: false,
@@ -91,7 +112,8 @@ void main() {
 
     const pRod = makeProg(ROD_VS, ROD_FS);
     const pScr = makeProg(SCR_VS, SCR_FS);
-    if (!pRod || !pScr) return null;
+    const pScrBorder = makeProg(SCR_VS, SCR_BORDER_FS);
+    if (!pRod || !pScr || !pScrBorder) return null;
 
     const makeTex = (unit, filter) => {
       gl.activeTexture(gl.TEXTURE0 + unit);
@@ -114,6 +136,10 @@ void main() {
     gl.uniform1i(gl.getUniformLocation(pScr, 'E'), 0);
     gl.uniform1i(gl.getUniformLocation(pScr, 'C'), 1);
 
+    gl.useProgram(pScrBorder);
+    gl.uniform1i(gl.getUniformLocation(pScrBorder, 'E'), 0);
+    gl.uniform1i(gl.getUniformLocation(pScrBorder, 'C'), 1);
+
     const fbo = gl.createFramebuffer();
     const vao = gl.createVertexArray();
     const buf = gl.createBuffer();
@@ -126,7 +152,7 @@ void main() {
     gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 16);
     gl.vertexAttribDivisor(1, 1);
 
-    glCtx = { c, gl, pRod, pScr, energyTex, fbo, buf };
+    glCtx = { c, gl, pRod, pScr, pScrBorder, energyTex, fbo, buf };
     return glCtx;
   }
 
@@ -305,5 +331,220 @@ void main() {
     return Promise.resolve();
   }
 
+  function renderNeonBorder(targetCanvas, seed, borderThickness) {
+    const w = targetCanvas.width;
+    const h = targetCanvas.height;
+    if (!w || !h) return Promise.resolve();
+
+    const env = ensureGL();
+    if (!env) return Promise.resolve();
+
+    const { c, gl, pRod, pScrBorder, energyTex, fbo, buf } = env;
+    c.width = w;
+    c.height = h;
+    const fboScale = Math.max(0.5, Math.min(1, 1400 / Math.max(w, h)));
+    const ew = Math.max(1, Math.round(w * fboScale));
+    const eh = Math.max(1, Math.round(h * fboScale));
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, energyTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, ew, eh, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, energyTex, 0);
+
+    const rand = mulberry32(Number(seed) || 4242);
+    const rng = (a, b) => a + rand() * (b - a);
+    const bars = [];
+
+    const unit = Math.min(ew, eh);
+    const basePitch = unit * 0.025;
+    const reach = unit * Math.max(0.06, Math.min(0.42, Number(borderThickness) || 0.18));
+
+    const addComb = ({ x0, count, pitch, top, bot, hw, bx, by, energy, edgeFade }) => {
+      for (let j = 0; j < count; j++) {
+        const x = x0 + j * pitch;
+        if (x < -pitch * 3 || x > ew + pitch * 3) continue;
+        let envFade = 1;
+        if (edgeFade && count > 4) {
+          const dEdge = Math.min(j, count - 1 - j);
+          if (dEdge < 2) envFade = 0.35 + dEdge * 0.35;
+        }
+        const e = energy * envFade * rng(0.82, 1.15);
+        bars.push(x, hw, bx, top, bot, by, e);
+      }
+    };
+
+    const addEdgeCluster = (x0, count, pitch, top, bot, bright) => {
+      // Compute uniform transparency based on how close this cluster's center is to the canvas center
+      const cx = x0 + ((count - 1) * pitch) / 2;
+      const cy = (top + bot) / 2;
+      const dx = (cx - ew / 2) / (ew / 2);
+      const dy = (cy - eh / 2) / (eh / 2);
+      const distNorm = Math.min(1, Math.hypot(dx, dy));
+      // Edge clusters = full opacity (1.0), clusters closer to center = uniformly softer/more transparent
+      const distFactor = 0.28 + 0.72 * Math.pow(distNorm, 1.2);
+
+      // Soft outer halo layer
+      addComb({
+        x0,
+        count,
+        pitch,
+        top,
+        bot,
+        hw: pitch * 0.22,
+        bx: pitch * 0.38,
+        by: unit * 0.028,
+        energy: (bright ? rng(120, 195) : rng(75, 135)) * distFactor,
+        edgeFade: true,
+      });
+      // Crisp foreground tubes
+      addComb({
+        x0,
+        count,
+        pitch,
+        top,
+        bot,
+        hw: Math.max(0.8, pitch * 0.155),
+        bx: Math.max(0.5, pitch * 0.11),
+        by: unit * 0.013,
+        energy: (bright ? rng(240, 380) : rng(165, 285)) * distFactor,
+        edgeFade: true,
+      });
+    };
+
+    // Place asymmetric clusters around the perimeter, with slightly higher count and
+    // some clusters pulled further inward (occasionally fully inside the frame).
+    const allEdges = [];
+    const totalClusters = Math.max(4, Math.min(6, Math.round(3.8 + rand() * 2.2)));
+    const sides = [0, 1, 2, 3]; // 0=top, 1=bottom, 2=left, 3=right
+    for (let k = 0; k < totalClusters; k++) {
+      const side = sides[Math.floor(rand() * sides.length)];
+      allEdges.push(side);
+    }
+
+    for (const side of allEdges) {
+      // Each cluster combines 1 main comb + often a smaller staggered companion comb
+      const subCombs = rand() > 0.35 ? 2 : 1;
+      const anchorPos = rng(0.08, 0.84);
+      // 35% chance the cluster floats slightly or fully inside the frame instead of hugging the edge
+      const floatingInside = rand() < 0.35;
+
+      for (let s = 0; s < subCombs; s++) {
+        const pitch = basePitch * rng(0.9, 1.22);
+        const bright = s === 0 ? rand() > 0.4 : rand() > 0.7;
+        const offsetPos = s === 0 ? 0 : rng(-0.09, 0.09);
+        const pos = Math.max(0.04, Math.min(0.9, anchorPos + offsetPos));
+
+        if (side === 0) {
+          // TOP EDGE (or upper-inner zone)
+          const count = 4 + Math.floor(rand() * 7);
+          const x0 = pos * ew - count * pitch * 0.4;
+          const top = floatingInside ? reach * rng(0.15, 0.65) : -reach * rng(0.25, 0.85);
+          const bot = top + reach * rng(0.95, s === 0 ? 1.65 : 1.15);
+          addEdgeCluster(x0, count, pitch, top, bot, bright);
+        } else if (side === 1) {
+          // BOTTOM EDGE (or lower-inner zone)
+          const count = 4 + Math.floor(rand() * 7);
+          const x0 = pos * ew - count * pitch * 0.4;
+          const bot = floatingInside ? eh - reach * rng(0.15, 0.65) : eh + reach * rng(0.25, 0.85);
+          const top = bot - reach * rng(0.95, s === 0 ? 1.65 : 1.15);
+          addEdgeCluster(x0, count, pitch, top, bot, bright);
+        } else if (side === 2) {
+          // LEFT EDGE (or left-inner zone)
+          const depth = reach * rng(0.75, s === 0 ? 1.45 : 1.0);
+          const x0 = floatingInside ? reach * rng(0.12, 0.55) : -depth * rng(0.2, 0.55);
+          const count = Math.max(3, Math.round(depth / pitch));
+          const top = pos * eh - eh * rng(0.04, 0.1);
+          const bot = top + eh * rng(0.16, s === 0 ? 0.36 : 0.24);
+          addEdgeCluster(x0, count, pitch, top, bot, bright);
+        } else {
+          // RIGHT EDGE (or right-inner zone)
+          const depth = reach * rng(0.75, s === 0 ? 1.45 : 1.0);
+          const x0 = floatingInside
+            ? ew - depth - reach * rng(0.12, 0.55)
+            : ew - depth * rng(0.45, 0.8);
+          const count = Math.max(3, Math.round(depth / pitch));
+          const top = pos * eh - eh * rng(0.04, 0.1);
+          const bot = top + eh * rng(0.16, s === 0 ? 0.36 : 0.24);
+          addEdgeCluster(x0, count, pitch, top, bot, bright);
+        }
+      }
+    }
+
+    const data = new Float32Array(bars);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.viewport(0, 0, ew, eh);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(pRod);
+    gl.uniform2f(gl.getUniformLocation(pRod, 'R'), ew, eh);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, bars.length / 7);
+    gl.disable(gl.BLEND);
+
+    const checker = Math.max(2.25 * (w / 2752), 1.9);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, w, h);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(pScrBorder);
+    gl.uniform2f(gl.getUniformLocation(pScrBorder, 'R'), w, h);
+    gl.uniform2f(gl.getUniformLocation(pScrBorder, 'T'), checker, Math.max(0, Math.min(1, (checker * 2 - 2) / 1.5)));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    const ctx = targetCanvas.getContext('2d');
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(c, 0, 0, w, h);
+    return Promise.resolve();
+  }
+
+  function syncNeonBorderOverlay(frame) {
+    if (!frame) return;
+    const globalLayer = frame.querySelector('#bg-neon-border-layer');
+    const bgLayer = frame.querySelector('.sponsor-bg-layer');
+    const shadeEl = bgLayer ? bgLayer.querySelector('.sponsor-bg-shade') : null;
+    let innerLayer = bgLayer ? bgLayer.querySelector('.sponsor-neon-border') : null;
+
+    const cfg = frame._templateBg?.neonBorder;
+    if (cfg && bgLayer && shadeEl && window.FORGE.renderNeonBorder) {
+      if (!innerLayer) {
+        innerLayer = document.createElement('canvas');
+        innerLayer.className = 'sponsor-neon-border';
+        innerLayer.style.cssText =
+          'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:block;';
+        // Insert directly BEFORE .sponsor-bg-shade so the dark overlay sits ON TOP of the neon border
+        bgLayer.insertBefore(innerLayer, shadeEl);
+      }
+      const nw = Math.max(1, Math.round(frame.clientWidth || 1));
+      const nh = Math.max(1, Math.round(frame.clientHeight || 1));
+      innerLayer.width = nw;
+      innerLayer.height = nh;
+      innerLayer.style.display = 'block';
+      window.FORGE.renderNeonBorder(innerLayer, cfg.seed || 4242, cfg.thickness || 0.18);
+      if (globalLayer) globalLayer.style.display = 'none';
+      return;
+    }
+
+    if (innerLayer) innerLayer.style.display = 'none';
+
+    const globalCfg = frame._bgNeonBorder;
+    if (globalCfg && globalLayer && window.FORGE.renderNeonBorder) {
+      const nw = Math.max(1, Math.round(frame.clientWidth || 1));
+      const nh = Math.max(1, Math.round(frame.clientHeight || 1));
+      globalLayer.width = nw;
+      globalLayer.height = nh;
+      globalLayer.style.display = 'block';
+      window.FORGE.renderNeonBorder(globalLayer, globalCfg.seed || 4242, globalCfg.thickness || 0.18);
+    } else if (globalLayer) {
+      globalLayer.style.display = 'none';
+    }
+  }
+
   window.FORGE.renderNeonBackground = renderNeonBackground;
+  window.FORGE.renderNeonBorder = renderNeonBorder;
+  window.FORGE.syncNeonBorderOverlay = syncNeonBorderOverlay;
 })();

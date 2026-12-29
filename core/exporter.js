@@ -45,7 +45,20 @@
         }
       }
 
-      // Calque Crème bannière (#EDECE4) flouté suivant la frontière du texte
+      // Bordure néon optionnelle sur l'image de fond globale (derrière le calque noir)
+      if (frameEl._bgNeonBorder && window.FORGE.renderNeonBorder) {
+        const nbCanvas = document.createElement('canvas');
+        nbCanvas.width = width;
+        nbCanvas.height = height;
+        await window.FORGE.renderNeonBorder(
+          nbCanvas,
+          frameEl._bgNeonBorder.seed || 4242,
+          frameEl._bgNeonBorder.thickness || 0.18
+        );
+        ctx.drawImage(nbCanvas, 0, 0, width, height);
+      }
+
+      // Calque noir (#0c0809) flouté suivant la frontière du texte (au-dessus de la bordure néon)
       const overlayCanvas = frameEl.querySelector('#bg-overlay-layer');
       if (overlayCanvas && overlayCanvas.width && overlayCanvas.height) {
         ctx.drawImage(overlayCanvas, 0, 0, width, height);
@@ -73,6 +86,18 @@
           const dw = iw * scale;
           const dh = ih * scale;
           ctx.drawImage(tImg, (width - dw) / 2, (height - dh) / 2, dw, dh);
+          // Bordure néon dessinée AVANT le calque noir (donc derrière lui)
+          if (frameEl._templateBg.neonBorder && window.FORGE.renderNeonBorder) {
+            const nbCanvas = document.createElement('canvas');
+            nbCanvas.width = width;
+            nbCanvas.height = height;
+            await window.FORGE.renderNeonBorder(
+              nbCanvas,
+              frameEl._templateBg.neonBorder.seed || 4242,
+              frameEl._templateBg.neonBorder.thickness || 0.18
+            );
+            ctx.drawImage(nbCanvas, 0, 0, width, height);
+          }
           ctx.fillStyle = frameEl._templateBg.overlay || 'rgba(12, 8, 9, 0.95)';
           ctx.fillRect(0, 0, width, height);
         }
@@ -100,15 +125,14 @@
       );
     }
 
-    // 1b. Dessine les images au premier plan (ex. Logo Sponsor)
-    for (const imgEl of frameEl.querySelectorAll('[data-export-img]')) {
-      const style = getComputedStyle(imgEl);
+    // 1a. Dessine les rectangles vectoriels explicitement marqués derrière les images (data-behind-img)
+    for (const rectEl of frameEl.querySelectorAll('[data-export-rect][data-behind-img]')) {
+      const style = getComputedStyle(rectEl);
       if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
-      if (!imgEl.complete || !imgEl.naturalWidth) continue;
-      const r = imgEl.getBoundingClientRect();
+      const r = rectEl.getBoundingClientRect();
       if (!r.width || !r.height) continue;
-      ctx.drawImage(
-        imgEl,
+      ctx.fillStyle = style.backgroundColor;
+      ctx.fillRect(
         (r.left - frameRect.left) * sx,
         (r.top - frameRect.top) * sy,
         r.width * sx,
@@ -116,8 +140,35 @@
       );
     }
 
+    // 1b. Dessine les images au premier plan (ex. Logo Sponsor, watermark, photo avec bordure rouge optionnelle)
+    for (const imgEl of frameEl.querySelectorAll('[data-export-img]')) {
+      const style = getComputedStyle(imgEl);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
+      if (!imgEl.complete || !imgEl.naturalWidth) continue;
+      const r = imgEl.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const ix = (r.left - frameRect.left) * sx;
+      const iy = (r.top - frameRect.top) * sy;
+      const iw = r.width * sx;
+      const ih = r.height * sy;
+      ctx.save();
+      const alpha = parseFloat(style.opacity);
+      if (Number.isFinite(alpha) && alpha < 1) ctx.globalAlpha = Math.max(0, alpha);
+      ctx.drawImage(imgEl, ix, iy, iw, ih);
+      const customBw = parseFloat(imgEl.dataset.exportBorderWidth);
+      const cssBw = parseFloat(style.borderTopWidth) || 0;
+      const bwPx = Number.isFinite(customBw) && customBw > 0 ? customBw : cssBw;
+      if (bwPx > 0 && style.borderTopColor !== 'rgba(0, 0, 0, 0)' && style.borderTopColor !== 'transparent') {
+        const lw = bwPx * ((sx + sy) / 2);
+        ctx.strokeStyle = style.borderTopColor;
+        ctx.lineWidth = lw;
+        ctx.strokeRect(ix + lw / 2, iy + lw / 2, Math.max(0, iw - lw), Math.max(0, ih - lw));
+      }
+      ctx.restore();
+    }
+
     // 2. Dessine les rectangles vectoriels déclarés (ex. carré rouge, trait rouge)
-    for (const rectEl of frameEl.querySelectorAll('[data-export-rect]')) {
+    for (const rectEl of frameEl.querySelectorAll('[data-export-rect]:not([data-behind-img])')) {
       const style = getComputedStyle(rectEl);
       if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
       const r = rectEl.getBoundingClientRect();
@@ -242,6 +293,10 @@
         ctx.textAlign = 'center';
         const centerX = ((r.left + r.right) / 2 - frameRect.left) * sx;
         ctx.fillText(text, centerX, baselineY);
+      } else if (style.textAlign === 'left' || style.textAlign === 'start') {
+        ctx.textAlign = 'left';
+        const leftX = (r.left - frameRect.left) * sx;
+        ctx.fillText(text, leftX, baselineY);
       } else {
         ctx.textAlign = 'right';
         const rightX = (r.right - frameRect.left) * sx;

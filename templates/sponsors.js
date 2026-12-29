@@ -10,8 +10,11 @@
     defaultState() {
       return {
         logoImage: null,
+        showPhotoBorder: false,
         bgMode: 'FORGE Neon (generated)',
         bgImage: null,
+        showNeonBorder: false,
+        neonBorderSeed: '4242',
         bgNeonSeed: '4242',
         sponsorText: '',
         statusMode: 'Sponsor',
@@ -23,6 +26,12 @@
     fields: [
       { key: 'logoImage', label: 'Logo', type: 'image', adjustable: true },
       {
+        key: 'showPhotoBorder',
+        label: 'Red border around image',
+        type: 'checkbox',
+        visibleWhen: (state) => Boolean(state.logoImage?.url),
+      },
+      {
         key: 'bgMode',
         label: 'Background',
         type: 'select',
@@ -33,6 +42,19 @@
         label: 'Background image',
         type: 'image',
         visibleWhen: (state) => state.bgMode !== 'FORGE Neon (generated)',
+      },
+      {
+        key: 'showNeonBorder',
+        label: 'Neon border',
+        type: 'checkbox',
+        visibleWhen: (state) => state.bgMode === 'Uploaded image',
+      },
+      {
+        key: 'neonBorderSeed',
+        label: 'Neon border (seed)',
+        type: 'seed',
+        buttonLabel: 'New border',
+        visibleWhen: (state) => state.bgMode === 'Uploaded image' && state.showNeonBorder,
       },
       {
         key: 'bgNeonSeed',
@@ -143,6 +165,16 @@
         const px = (logoData.panX || 0) * fw;
         const py = (logoData.panY || 0) * fh;
         logoEl.style.transform = `translate(calc(-50% + ${px}px), calc(-50% + ${py}px)) scale(${zoom})`;
+        const baseSizeRef = Math.max(12, Math.min(fw * 0.125, fh * 0.1875));
+        const redW = Math.max(2, baseSizeRef * 0.035);
+        if (latestState?.showPhotoBorder) {
+          logoEl.style.border = `${redW / zoom}px solid #ff2b06`;
+          logoEl.style.boxSizing = 'border-box';
+          logoEl.dataset.exportBorderWidth = String(redW);
+        } else {
+          logoEl.style.border = 'none';
+          delete logoEl.dataset.exportBorderWidth;
+        }
       }
 
       let logoDrag = null;
@@ -232,7 +264,12 @@
             sponsorNeonCanvas.style.display = 'none';
             sponsorShadeEl.style.display = 'block';
             sponsorShadeEl.style.background = 'rgba(12, 8, 9, 0.95)';
-            frame._templateBg = { img: state.bgImage.img, overlay: 'rgba(12, 8, 9, 0.95)' };
+            const nbSeed = parseInt(String(state.neonBorderSeed || '4242').replace(/\D/g, ''), 10) || 4242;
+            frame._templateBg = {
+              img: state.bgImage.img,
+              overlay: 'rgba(12, 8, 9, 0.95)',
+              neonBorder: state.showNeonBorder ? { seed: nbSeed, thickness: 0.18 } : null,
+            };
           } else {
             sponsorBgEl.style.display = 'none';
             sponsorBgEl.style.backgroundImage = '';
@@ -250,6 +287,7 @@
           }
 
           const title = stripAccents(state.sponsorText).toUpperCase();
+          window.FORGE.syncNeonBorderOverlay?.(frame);
           const hasTitle = Boolean(title.trim());
           titleEl.textContent = title;
           titleEl.style.display = hasTitle ? 'block' : 'none';

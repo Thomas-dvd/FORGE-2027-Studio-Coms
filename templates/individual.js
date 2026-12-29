@@ -15,7 +15,10 @@
         bgNeonSeed: '4242',
         slideBgSeeds: {},
         slideBgImage: null,
+        showNeonBorder: false,
+        neonBorderSeed: '4242',
         slidePhoto: null,
+        showPhotoBorder: false,
         slidePhotos: {},
         slideHeader: '',
         slideHeaders: {},
@@ -64,11 +67,32 @@
           state.activeSlide !== 'main' && state.slideBgMode === 'Uploaded image',
       },
       {
+        key: 'showNeonBorder',
+        label: 'Neon border',
+        type: 'checkbox',
+        visibleWhen: (state) =>
+          state.activeSlide !== 'main' && state.slideBgMode === 'Uploaded image',
+      },
+      {
+        key: 'neonBorderSeed',
+        label: 'Neon border (seed)',
+        type: 'seed',
+        buttonLabel: 'New border',
+        visibleWhen: (state) =>
+          state.activeSlide !== 'main' && state.slideBgMode === 'Uploaded image' && state.showNeonBorder,
+      },
+      {
         key: 'slidePhoto',
         label: 'Photo',
         type: 'image',
         adjustable: true,
         visibleWhen: (state) => state.activeSlide !== 'main',
+      },
+      {
+        key: 'showPhotoBorder',
+        label: 'Red border around image',
+        type: 'checkbox',
+        visibleWhen: (state) => state.activeSlide !== 'main' && Boolean(state.slidePhoto?.url),
       },
       {
         key: 'slideHeader',
@@ -288,6 +312,16 @@
         const px = (photoData.panX || 0) * fw;
         const py = (photoData.panY || 0) * fh;
         slidePhotoEl.style.transform = `translate(calc(-50% + ${px}px), calc(-50% + ${py}px)) scale(${zoom})`;
+        const baseSizeRef = Math.max(12, Math.min(fw * 0.125, fh * 0.1875));
+        const redW = Math.max(2, baseSizeRef * 0.035);
+        if (latestState?.showPhotoBorder) {
+          slidePhotoEl.style.border = `${redW / zoom}px solid #ff2b06`;
+          slidePhotoEl.style.boxSizing = 'border-box';
+          slidePhotoEl.dataset.exportBorderWidth = String(redW);
+        } else {
+          slidePhotoEl.style.border = 'none';
+          delete slidePhotoEl.dataset.exportBorderWidth;
+        }
       }
 
       let photoDrag = null;
@@ -364,6 +398,7 @@
             s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
           const formatInline = (s) =>
             escapeHtml(s)
+              .replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>')
               .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
               .replace(/\*(.+?)\*/g, '<em>$1</em>');
 
@@ -695,9 +730,11 @@
             if (state.slideBgMode === 'Uploaded image' && state.slideBgImage && state.slideBgImage.url) {
               slideNeonCanvas.style.display = 'none';
               slideBgEl.style.backgroundImage = `url("${state.slideBgImage.url}")`;
+              const nbSeed = parseInt(String(state.neonBorderSeed || '4242').replace(/\D/g, ''), 10) || 4242;
               frame._templateBg = {
                 img: state.slideBgImage.img,
                 overlay: 'rgba(12, 8, 9, 0.6)',
+                neonBorder: state.showNeonBorder ? { seed: nbSeed, thickness: 0.18 } : null,
               };
             } else {
               slideBgEl.style.backgroundImage = '';
@@ -708,6 +745,7 @@
               };
             }
             renderSlideBg();
+            window.FORGE.syncNeonBorderOverlay?.(frame);
             return;
           }
           slideBgEl.style.display = 'none';
