@@ -85,7 +85,12 @@
           const scale = Math.max(width / iw, height / ih);
           const dw = iw * scale;
           const dh = ih * scale;
+          ctx.save();
+          if (frameEl._templateBg.filter) {
+            ctx.filter = frameEl._templateBg.filter;
+          }
           ctx.drawImage(tImg, (width - dw) / 2, (height - dh) / 2, dw, dh);
+          ctx.restore();
           // Bordure néon dessinée AVANT le calque noir (donc derrière lui)
           if (frameEl._templateBg.neonBorder && window.FORGE.renderNeonBorder) {
             const nbCanvas = document.createElement('canvas');
@@ -264,12 +269,12 @@
           const pAlpha = parseFloat(pStyle.opacity);
           ctx.globalAlpha = Number.isFinite(pAlpha) ? Math.max(0, Math.min(1, pAlpha)) : 1;
           ctx.fillStyle = pStyle.color;
-          // Apply subtle dark drop shadow when textShadow is defined in CSS
+          // Apply strong dark drop shadow when textShadow is defined in CSS
           if (pStyle.textShadow && pStyle.textShadow !== 'none') {
-            ctx.shadowColor = 'rgba(12, 8, 9, 0.9)';
-            ctx.shadowBlur = Math.max(4, pFontSize * 0.35);
+            ctx.shadowColor = 'rgba(12, 8, 9, 1)';
+            ctx.shadowBlur = Math.max(6, pFontSize * 0.45);
             ctx.shadowOffsetX = 0;
-            ctx.shadowOffsetY = Math.max(1, pFontSize * 0.06);
+            ctx.shadowOffsetY = Math.max(2, pFontSize * 0.08);
           } else {
             ctx.shadowColor = 'transparent';
             ctx.shadowBlur = 0;

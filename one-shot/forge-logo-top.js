@@ -49,21 +49,31 @@
     label: 'FORGE Paris Logo (Top)',
 
     defaultState() {
+      const A = window.FORGE.LAUNCH_ASSETS || {};
       return {
-        bgMode: 'FORGE Neon (generated)',
+        bgMode: 'Uploaded image',
         bgNeonSeed: '4242',
-        bgImage: null,
-        showNeonBorder: false,
+        bgImage: { name: 'bg.png', url: A.bg || './assets/forge-launch/bg.png', img: null },
+        bgSaturation: 100,
+        bgBrightness: 100,
+        showNeonBorder: true,
         neonBorderSeed: '4242',
         logoColor: 'Light (#fffef9)',
         tagline: 'Forging *Europe’s* next AI founders',
-        dateLine: '24–25 April 2027 · Paris',
-        showDateBox: false,
-        showRedFrame: false,
+        dateLine: 'EARLY APPLICATION OPENING',
+        showDateBox: true,
+        showRedFrame: true,
         showNeonDeco: false,
         neonDecoSeed: '2027',
-        topLogos: [],
-        bottomLogos: [],
+        topLogos: [
+          { name: 'ASES_France_Logo_WhiteText.png', url: A.ases || './assets/forge-launch/ases.png', scale: 0.7, img: null },
+        ],
+        bottomLogos: [
+          { name: 'Prometheus_Logo_NoBlackBox.png', url: A.prometheus || './assets/forge-launch/prometheus.png', scale: 1.2, img: null },
+          { name: 'logo-white.png', url: A.hec || './assets/forge-launch/hec.png', scale: 1.2, img: null },
+          { name: 'Logo ESCP Entrepreneurship Society.png', url: A.escp || './assets/forge-launch/escp.png', scale: 0.5, img: null },
+          { name: 'Logo Genius 1.png', url: A.genius || './assets/forge-launch/genius.png', scale: 0.8, img: null },
+        ],
       };
     },
 
@@ -85,6 +95,26 @@
         key: 'bgImage',
         label: 'Background image',
         type: 'image',
+        visibleWhen: (s) => s.bgMode === 'Uploaded image',
+      },
+      {
+        key: 'bgSaturation',
+        label: 'Background saturation',
+        type: 'range',
+        min: 0,
+        max: 200,
+        step: 1,
+        unit: '%',
+        visibleWhen: (s) => s.bgMode === 'Uploaded image',
+      },
+      {
+        key: 'bgBrightness',
+        label: 'Background brightness',
+        type: 'range',
+        min: 20,
+        max: 200,
+        step: 1,
+        unit: '%',
         visibleWhen: (s) => s.bgMode === 'Uploaded image',
       },
       {
@@ -171,9 +201,11 @@
       bgEl.className = 'sponsor-bg-layer';
       bgEl.style.display = 'block';
       bgEl.innerHTML =
+        '<div class="sponsor-bg-img" style="position:absolute;inset:0;background-size:cover;background-position:center;pointer-events:none;display:none;"></div>' +
         '<canvas class="sponsor-neon-bg"></canvas><div class="sponsor-bg-shade"></div>';
       frame.insertBefore(bgEl, frame.firstChild);
 
+      const bgImgEl = bgEl.querySelector('.sponsor-bg-img');
       const neonCanvas = bgEl.querySelector('.sponsor-neon-bg');
       const shadeEl = bgEl.querySelector('.sponsor-bg-shade');
 
@@ -192,6 +224,71 @@
       frame.appendChild(overlayEl);
 
       let latestState = null;
+
+      function hydrateDefaultAsset(item, trimAlpha, onLoaded) {
+        if (!item || !item.url || item.img || item._loading) return;
+        item._loading = true;
+        const img = new Image();
+        img.onload = () => {
+          item._loading = false;
+          if (!trimAlpha) {
+            item.img = img;
+            onLoaded();
+            return;
+          }
+          try {
+            const iw = img.naturalWidth || img.width;
+            const ih = img.naturalHeight || img.height;
+            const c = document.createElement('canvas');
+            c.width = iw;
+            c.height = ih;
+            const ctx = c.getContext('2d');
+            ctx.drawImage(img, 0, 0);
+            const data = ctx.getImageData(0, 0, iw, ih).data;
+            let minX = iw, minY = ih, maxX = -1, maxY = -1;
+            for (let y = 0; y < ih; y++) {
+              const rowOff = y * iw * 4;
+              for (let x = 0; x < iw; x++) {
+                if (data[rowOff + x * 4 + 3] > 10) {
+                  if (x < minX) minX = x;
+                  if (x > maxX) maxX = x;
+                  if (y < minY) minY = y;
+                  if (y > maxY) maxY = y;
+                }
+              }
+            }
+            if (maxX >= minX && maxY >= minY && (maxX - minX + 1 < iw - 2 || maxY - minY + 1 < ih - 2)) {
+              const cw = maxX - minX + 1;
+              const ch = maxY - minY + 1;
+              const out = document.createElement('canvas');
+              out.width = cw;
+              out.height = ch;
+              out.getContext('2d').drawImage(c, minX, minY, cw, ch, 0, 0, cw, ch);
+              const trimmedUrl = out.toDataURL('image/png');
+              const tImg = new Image();
+              tImg.onload = () => {
+                item.img = tImg;
+                item.url = trimmedUrl;
+                onLoaded();
+              };
+              tImg.onerror = () => {
+                item.img = img;
+                onLoaded();
+              };
+              tImg.src = trimmedUrl;
+              return;
+            }
+          } catch (_) {
+            // Fallback gracefully on file:// if canvas read is tainted
+          }
+          item.img = img;
+          onLoaded();
+        };
+        img.onerror = () => {
+          item._loading = false;
+        };
+        img.src = item.url;
+      }
 
       function renderOverlay() {
         const state = latestState;
@@ -282,7 +379,7 @@
             `font-family:'Cormorant Garamond',Georgia,serif;font-weight:400;` +
             `font-size:${tagSize}px;` +
             `line-height:1.12;color:${COLORS.cream};text-align:center;max-width:86%;` +
-            'text-shadow:0 3px 16px rgba(12, 8, 9, 0.92), 0 1px 4px rgba(12, 8, 9, 0.95);';
+            'text-shadow:0 4px 20px rgba(12, 8, 9, 1), 0 2px 8px rgba(12, 8, 9, 1), 0 0 14px rgba(12, 8, 9, 0.95), 0 1px 2px rgba(12, 8, 9, 1);';
           stack.appendChild(tagEl);
         }
 
@@ -299,7 +396,7 @@
             `font-family:'Work Sans',sans-serif;font-weight:700;` +
             `font-size:${dateSize}px;` +
             `line-height:1.1;letter-spacing:0.14em;color:${COLORS.cream};opacity:0.95;text-align:center;white-space:nowrap;` +
-            'text-shadow:0 2px 12px rgba(12, 8, 9, 0.92), 0 1px 3px rgba(12, 8, 9, 0.95);';
+            'text-shadow:0 3px 16px rgba(12, 8, 9, 1), 0 1px 6px rgba(12, 8, 9, 1), 0 0 10px rgba(12, 8, 9, 0.95);';
 
           if (state.showDateBox) {
             const box = document.createElement('div');
@@ -361,7 +458,7 @@
             lbl.style.cssText =
               `font-family:'Work Sans',sans-serif;font-weight:700;font-size:${lblSize}px;` +
               `line-height:1;letter-spacing:0.16em;color:${COLORS.cream};opacity:0.9;text-align:center;` +
-              'white-space:nowrap;text-shadow:0 2px 10px rgba(12, 8, 9, 0.95);';
+              'white-space:nowrap;text-shadow:0 3px 14px rgba(12, 8, 9, 1), 0 1px 5px rgba(12, 8, 9, 1), 0 0 10px rgba(12, 8, 9, 0.95);';
             strip.appendChild(lbl);
           }
 
@@ -450,6 +547,33 @@
       return {
         update(state) {
           latestState = state;
+          const refresh = () => {
+            if (latestState === state) {
+              layout();
+              window.FORGE.syncNeonBorderOverlay?.(frame);
+            }
+          };
+          if (state.bgImage && state.bgImage.url && !state.bgImage.img) {
+            hydrateDefaultAsset(state.bgImage, false, () => {
+              if (state.bgMode === 'Uploaded image' && state.bgImage.img) {
+                const nbSeed = parseSeed(state.neonBorderSeed);
+                const bgFilter = `saturate(${state.bgSaturation ?? 100}%) brightness(${state.bgBrightness ?? 100}%)`;
+                frame._templateBg = {
+                  img: state.bgImage.img,
+                  overlay: 'rgba(12, 8, 9, 0)',
+                  filter: bgFilter,
+                  neonBorder: state.showNeonBorder ? { seed: nbSeed, thickness: 0.18 } : null,
+                };
+              }
+              refresh();
+            });
+          }
+          if (Array.isArray(state.topLogos)) {
+            state.topLogos.forEach((l) => hydrateDefaultAsset(l, true, refresh));
+          }
+          if (Array.isArray(state.bottomLogos)) {
+            state.bottomLogos.forEach((l) => hydrateDefaultAsset(l, true, refresh));
+          }
           const mode = state.bgMode || 'FORGE Neon (generated)';
           frame.classList.toggle('is-transparent', mode === 'Transparent');
           if (mode === 'Transparent') {
@@ -460,25 +584,38 @@
             const seedVal = parseSeed(state.bgNeonSeed);
             bgEl.style.display = 'block';
             bgEl.style.backgroundImage = '';
+            bgEl.style.filter = '';
+            bgImgEl.style.display = 'none';
+            bgImgEl.style.backgroundImage = '';
+            bgImgEl.style.filter = '';
             neonCanvas.style.display = 'block';
             shadeEl.style.display = 'block';
             shadeEl.style.background = 'rgba(12, 8, 9, 0.55)';
             frame._templateBg = { neonSeed: seedVal, overlay: 'rgba(12, 8, 9, 0.55)' };
           } else if (mode === 'Uploaded image' && state.bgImage && state.bgImage.url) {
             const nbSeed = parseSeed(state.neonBorderSeed);
+            const bgFilter = `saturate(${state.bgSaturation ?? 100}%) brightness(${state.bgBrightness ?? 100}%)`;
             bgEl.style.display = 'block';
-            bgEl.style.backgroundImage = `url("${state.bgImage.url}")`;
+            bgEl.style.backgroundImage = '';
+            bgEl.style.filter = '';
+            bgImgEl.style.display = 'block';
+            bgImgEl.style.backgroundImage = `url("${state.bgImage.url}")`;
+            bgImgEl.style.filter = bgFilter;
             neonCanvas.style.display = 'none';
-            shadeEl.style.display = 'block';
-            shadeEl.style.background = 'rgba(12, 8, 9, 0.5)';
+            shadeEl.style.display = 'none';
             frame._templateBg = {
               img: state.bgImage.img,
-              overlay: 'rgba(12, 8, 9, 0.5)',
+              overlay: 'rgba(12, 8, 9, 0)',
+              filter: bgFilter,
               neonBorder: state.showNeonBorder ? { seed: nbSeed, thickness: 0.18 } : null,
             };
           } else {
             bgEl.style.display = 'none';
             bgEl.style.backgroundImage = '';
+            bgEl.style.filter = '';
+            bgImgEl.style.display = 'none';
+            bgImgEl.style.backgroundImage = '';
+            bgImgEl.style.filter = '';
             neonCanvas.style.display = 'none';
             shadeEl.style.display = 'none';
             frame._templateBg = null;

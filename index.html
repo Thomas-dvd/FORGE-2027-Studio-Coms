@@ -122,6 +122,7 @@
   <script src="./templates/startup-showcase.js"></script>
   <script src="./templates/agenda.js"></script>
   <script src="./one-shot/forge-logo.js"></script>
+  <script src="./assets/forge-launch/data.js"></script>
   <script src="./one-shot/forge-logo-top.js"></script>
 
   <script>
@@ -791,6 +792,59 @@
             continue;
           }
 
+          if (field.type === 'range') {
+            const label = document.createElement('label');
+            label.htmlFor = `field-${field.key}`;
+            label.textContent = field.label;
+            wrap.appendChild(label);
+
+            const row = document.createElement('div');
+            row.className = 'zoom-row';
+            const slider = document.createElement('input');
+            slider.type = 'range';
+            slider.id = `field-${field.key}`;
+            slider.min = String(field.min ?? 0);
+            slider.max = String(field.max ?? 200);
+            slider.step = String(field.step ?? 1);
+            slider.value = String(state[field.key] ?? 100);
+
+            const numWrap = document.createElement('div');
+            numWrap.className = 'zoom-num-wrap';
+            const num = document.createElement('input');
+            num.type = 'number';
+            num.min = slider.min;
+            num.max = slider.max;
+            num.step = slider.step;
+            num.className = 'zoom-num-input';
+            num.value = slider.value;
+            const unit = document.createElement('span');
+            unit.className = 'zoom-unit';
+            unit.textContent = field.unit || '%';
+            numWrap.appendChild(num);
+            numWrap.appendChild(unit);
+
+            slider.addEventListener('input', () => {
+              state[field.key] = Number(slider.value);
+              num.value = slider.value;
+              activeMount?.update(state);
+            });
+            num.addEventListener('input', () => {
+              const v = parseFloat(num.value);
+              if (!Number.isFinite(v)) return;
+              const clamped = Math.min(Number(slider.max), Math.max(Number(slider.min), v));
+              state[field.key] = clamped;
+              slider.value = String(clamped);
+              activeMount?.update(state);
+            });
+
+            row.appendChild(slider);
+            row.appendChild(numWrap);
+            wrap.appendChild(row);
+            fieldsContainer.appendChild(wrap);
+            fieldNodes[field.key] = wrap;
+            continue;
+          }
+
           if (field.type === 'checkbox') {
             const label = document.createElement('label');
             label.className = 'checkbox-label';
@@ -899,11 +953,6 @@
           }
 
           if (field.type === 'logos') {
-            const label = document.createElement('label');
-            label.setAttribute('for', `field-${field.key}`);
-            label.textContent = field.label;
-            wrap.appendChild(label);
-
             const input = document.createElement('input');
             input.type = 'file';
             input.accept = 'image/*';
