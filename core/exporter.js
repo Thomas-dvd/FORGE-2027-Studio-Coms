@@ -154,7 +154,18 @@
       ctx.save();
       const alpha = parseFloat(style.opacity);
       if (Number.isFinite(alpha) && alpha < 1) ctx.globalAlpha = Math.max(0, alpha);
+      // Preserve PNG-contour drop-shadow when defined in CSS filter (e.g. logo strips & main FORGE logo)
+      if (style.filter && style.filter.includes('drop-shadow')) {
+        ctx.shadowColor = 'rgba(12, 8, 9, 0.92)';
+        ctx.shadowBlur = Math.max(6, Math.min(iw, ih) * 0.16);
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = Math.max(2, Math.min(iw, ih) * 0.03);
+      }
       ctx.drawImage(imgEl, ix, iy, iw, ih);
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
       const customBw = parseFloat(imgEl.dataset.exportBorderWidth);
       const cssBw = parseFloat(style.borderTopWidth) || 0;
       const bwPx = Number.isFinite(customBw) && customBw > 0 ? customBw : cssBw;
@@ -246,7 +257,25 @@
           const pStyle = getComputedStyle(parentEl);
           const pFontSize = parseFloat(pStyle.fontSize) * sy;
           ctx.font = `${pStyle.fontStyle} ${pStyle.fontWeight} ${pFontSize}px ${pStyle.fontFamily}`;
+          if ('letterSpacing' in ctx) {
+            const ls = pStyle.letterSpacing && pStyle.letterSpacing !== 'normal' ? parseFloat(pStyle.letterSpacing) : 0;
+            ctx.letterSpacing = Number.isFinite(ls) ? `${ls * sx}px` : '0px';
+          }
+          const pAlpha = parseFloat(pStyle.opacity);
+          ctx.globalAlpha = Number.isFinite(pAlpha) ? Math.max(0, Math.min(1, pAlpha)) : 1;
           ctx.fillStyle = pStyle.color;
+          // Apply subtle dark drop shadow when textShadow is defined in CSS
+          if (pStyle.textShadow && pStyle.textShadow !== 'none') {
+            ctx.shadowColor = 'rgba(12, 8, 9, 0.9)';
+            ctx.shadowBlur = Math.max(4, pFontSize * 0.35);
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = Math.max(1, pFontSize * 0.06);
+          } else {
+            ctx.shadowColor = 'transparent';
+            ctx.shadowBlur = 0;
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = 0;
+          }
           const metrics = ctx.measureText('Hg');
           const ascent = metrics.fontBoundingBoxAscent || pFontSize * 0.78;
           const descent = metrics.fontBoundingBoxDescent || pFontSize * 0.22;
